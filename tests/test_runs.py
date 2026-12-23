@@ -457,8 +457,9 @@ class PreviousRunTests(RunCase):
         self.assertEqual(self.day(50, "2026-12-02")[0], 0)  # not asked for: no alarm
 
     def test_repacked_gzip_with_the_same_content_counts_as_the_same(self):
-        pack = "seq 1 50 > a; gzip -c a > out.gz; touch -d 2020-01-01 a"
         for date, code in (("2026-12-01", 0), ("2026-12-02", 1)):
+            # gzip stores the file's time, so the two files differ. "touch -t" works on Linux and macOS alike.
+            pack = f"seq 1 50 > a; touch -t {date.replace('-', '')}0000 a; gzip -c a > out.gz"
             self.assertEqual(self.day(0, date, pack, path="out.gz", must_change=True)[0], code)
 
     def test_empty_result_never_becomes_the_mark(self):
