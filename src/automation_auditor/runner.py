@@ -1,18 +1,22 @@
 """Run a job command, or build a record of a run that already happened."""
 from __future__ import annotations
 
+import contextlib
 import datetime as _dt
 import math
 import os
 import shlex
+import signal
 import subprocess
+import tempfile
+import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .config import Job
-from .sanitize import redact, strip_control
+from .sanitize import clean_text, redact, strip_control
 
 STORED_OUTPUT_CHARS = 16_000
 
@@ -33,6 +37,7 @@ class RunRecord:
     stdout_chars: int = 0
     stderr_chars: int = 0
     launch_error: str = ""
+    timeout_seconds: float | None = None
     # Whole output (control characters stripped, not redacted). Only the output checks read it; it is never reported.
     full_output: dict[str, str] = field(default_factory=dict, repr=False)
 
@@ -86,21 +91,65 @@ def run_job(job: Job) -> RunRecord:
         argv = shlex.join(argv)
 
     record = RunRecord(job_name=job.name, run_id=new_run_id(), mode="run", command=job.command_display,
-                       cwd=str(cwd), started_at=time.time(), finished_at=None, exit_code=None)
-    try:
-        proc = subprocess.run(argv, cwd=cwd, env=env, shell=job.shell, capture_output=True,
-                              timeout=job.timeout_seconds, stdin=subprocess.DEVNULL)
-        record.exit_code = proc.returncode
-        out, err = proc.stdout, proc.stderr
-    except subprocess.TimeoutExpired as exc:
-        record.timed_out = True
-        out, err = exc.stdout or b"", exc.stderr or b""
-    except OSError as exc:
-        record.launch_error = f"{type(exc).__name__}: {exc}"
-        out, err = b"", b""
-    record.finished_at = time.time()
+                       cwd=str(cwd), started_at=time.time(), finished_at=None, exit_code=None,
+                       timeout_seconds=job.timeout_seconds)
+    # Files rather than pipes: a helper the job leaves in the background keeps a pipe open, and reading it would
+    # then wait for the helper instead of the job.
+    with tempfile.TemporaryFile() as out_file, tempfile.TemporaryFile() as err_file:
+        try:
+            proc = subprocess.Popen(argv, cwd=cwd, env=env, shell=job.shell, stdin=subprocess.DEVNULL,
+                                    stdout=out_file, stderr=err_file, start_new_session=True)
+        except OSError as exc:
+            record.launch_error = clean_text(f"{type(exc).__name__}: {exc}", 500)
+        else:
+            try:
+                with _stop_signals_raise():
+                    record.exit_code = proc.wait(timeout=job.timeout_seconds)
+            except subprocess.TimeoutExpired:
+                record.timed_out = True
+                _stop_job(proc)
+            except BaseException:  # Ctrl-C or a stop signal: don't leave the job running unwatched
+                _stop_job(proc)
+                raise
+        record.finished_at = time.time()
+        out_file.seek(0)
+        err_file.seek(0)
+        out, err = out_file.read(), err_file.read()
     _store_output(record, out, err)
     return record
+
+
+@contextlib.contextmanager
+def _stop_signals_raise():
+    """While a job runs, turn SIGTERM and SIGHUP into SystemExit so that the job is stopped too."""
+    def stop(signum, frame):
+        raise SystemExit(128 + signum)
+
+    previous = {}
+    if threading.current_thread() is threading.main_thread():
+        for sig in (getattr(signal, name, None) for name in ("SIGTERM", "SIGHUP")):
+            if sig is not None and signal.getsignal(sig) == signal.SIG_DFL:  # leave nohup's SIG_IGN alone
+                previous[sig] = signal.signal(sig, stop)
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+def _stop_job(proc: subprocess.Popen, grace_seconds: float = 2.0) -> None:
+    """Stop the job and everything it started: ask first, then kill."""
+    if not hasattr(os, "killpg"):  # Windows
+        proc.kill()
+        proc.wait()
+        return
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, signal.SIGTERM)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(timeout=grace_seconds)
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    proc.wait()
 
 
 def inspect_run(job: Job, *, exit_code: int, stdout: str = "", stderr: str = "",

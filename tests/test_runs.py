@@ -1,6 +1,7 @@
 """Real command-line runs of small jobs: what a user sees from start to verdict."""
 import json
 import os
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -128,3 +129,43 @@ class RunDateTests(RunCase):
                 with self.subTest(zone=zone, started=started):
                     r = self.cli("inspect", "job.json", "--exit-code", "0", "--started-at", started, env={"TZ": zone})
                     self.assertEqual(r.returncode, 0, r.out)
+
+
+class StoppingTests(RunCase):
+    def test_timeout_stops_everything_the_job_started(self):
+        r = self.run_job([DONE], sh("echo early; (sleep 2; echo late > late.txt) & wait"), timeout_seconds=0.5)
+        self.assertEqual(r.returncode, 2, r.out)
+        self.assertIn("timed out after 0.5 s", r.out)
+        self.assertIn("early", self.report()["run"]["stdout"])
+        time.sleep(2.2)
+        self.assertFalse((self.dir / "late.txt").exists())
+
+    def test_background_helper_does_not_hold_up_the_verdict(self):
+        t0 = time.monotonic()
+        r = self.run_job([DONE], sh("echo done; sleep 20 &"), timeout_seconds=10)
+        self.assertEqual(r.returncode, 0, r.out)
+        self.assertLess(time.monotonic() - t0, 8)
+
+    def test_stopping_the_tool_stops_the_job(self):
+        for sig, code in ((signal.SIGINT, 130), (signal.SIGTERM, 143)):
+            with self.subTest(sig=sig):
+                self.spec([DONE], sh("echo $$ > pid; exec sleep 30"))
+                pid_file = self.dir / "pid"
+                pid_file.unlink(missing_ok=True)
+                p = subprocess.Popen([sys.executable, "-m", "automation_auditor", "run", "job.json"], cwd=self.dir,
+                                     env={**os.environ, "PYTHONPATH": str(ROOT / "src")}, stderr=subprocess.PIPE)
+                for _ in range(100):
+                    if pid_file.exists() and pid_file.read_text().strip():
+                        break
+                    time.sleep(0.05)
+                p.send_signal(sig)
+                _, err = p.communicate(timeout=10)
+                self.assertEqual(p.returncode, code)
+                self.assertNotIn(b"Traceback", err)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int(pid_file.read_text()), 0)
+
+    def test_killed_job_is_explained(self):
+        r = self.run_job([DONE], sh("kill -9 $$"))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("killed by signal SIGKILL", r.out)
