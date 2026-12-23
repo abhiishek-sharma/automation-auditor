@@ -24,7 +24,7 @@ Local, offline, Python standard library only.
 [![CI](https://github.com/abhiishek-sharma/automation-auditor/actions/workflows/ci.yml/badge.svg)](https://github.com/abhiishek-sharma/automation-auditor/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%20in%20CI-3776ab?logo=python&logoColor=white)
 ![Dependencies](https://img.shields.io/badge/dependencies-standard%20library%20only-2ea44f)
-![Tests](https://img.shields.io/badge/tests-43%20passing-2ea44f)
+![Tests](https://img.shields.io/badge/tests-93%20passing-2ea44f)
 ![LLM](https://img.shields.io/badge/LLM-optional%2C%20local%20(Ollama)-6d5efc)
 [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
@@ -54,7 +54,7 @@ Local, offline, Python standard library only.
 ```bash
 git clone https://github.com/abhiishek-sharma/automation-auditor.git && cd automation-auditor
 make setup        # uv venv --python 3.12 .venv && uv pip install -e '.[dev]'
-make test         # 43 tests; no model needed
+make test         # 93 tests; no model needed
 make demo         # runs the 10 demo scenarios, writes demo-output/index.html
 open demo-output/index.html
 ```
@@ -243,11 +243,23 @@ other apps running, so the tested 7B is the default. To try another local model,
 }
 ```
 
-A YAML version is in [examples/nightly_backup.yaml](examples/nightly_backup.yaml) (needs
-`pip install 'automation-auditor[yaml]'`). `automation-auditor validate ~/jobs/backup.json` checks the spec without
-running anything.
+A YAML version is in [examples/nightly_backup.yaml](examples/nightly_backup.yaml) (needs PyYAML:
+`pip install -e '.[yaml]'` in this repository; `make setup` already includes it).
+Run `source .venv/bin/activate` in this repository first, so that the shell finds `automation-auditor`; then
+`automation-auditor validate ~/jobs/backup.json` checks the spec without running anything. It refuses misspelled check
+options and values of the wrong type, and warns about settings it doesn't know.
 
-**2a. Wrap the job.** Automation Auditor runs the command, then checks it. Replace the crontab line:
+A command that uses `|`, `>` or `&&` needs `"shell": true`; otherwise those are passed to the program as plain text.
+When `timeout_seconds` (default 300) runs out, the job and every process it started are stopped.
+
+**2a. Wrap the job.** Automation Auditor runs the command, then checks it. First create the folder for
+the log and the reports; without it cron cannot open the log file and never starts the job:
+
+```bash
+mkdir -p ~/.automation-auditor/reports
+```
+
+Then replace the crontab line:
 
 ```cron
 30 1 * * * /path/to/automation-auditor/.venv/bin/automation-auditor run /Users/me/jobs/backup.json --out /Users/me/.automation-auditor/reports >> /Users/me/.automation-auditor/cron.log 2>&1
@@ -263,7 +275,8 @@ automation-auditor inspect ~/jobs/backup.json --exit-code 0 --started-at 2026-11
 # or: automation-auditor inspect ~/jobs/backup.json --run-record examples/run-record.json
 ```
 
-`${RUN_DATE}` defaults to the inspected run's start date. Freshness checks need `--started-at`; without it they
+`${RUN_DATE}` defaults to the inspected run's start date, as written when the time has an offset such as `+05:30`.
+Freshness checks need `--started-at`; without it they
 report `error`, not `pass`.
 
 <details>
@@ -284,7 +297,8 @@ Logs, files, HTTP bodies and model replies are treated as data, never as instruc
 <summary><b>The details</b></summary>
 
 - Evidence sent to the model is trimmed (about 6 KB at most) and has ANSI and control characters stripped. Common
-  secret patterns (passwords, bearer tokens, AWS/GitHub/`sk-` keys, credentials in URLs) are redacted. The prompt
+  secret patterns (passwords and tokens in settings, JSON and `--password` options, bearer tokens, AWS/GitHub/`sk-`
+  keys, credentials in URLs) are redacted there and in the reports. The prompt
   wraps it in `<evidence>` tags and says it is untrusted.
 - The model has no tools. Its reply must be JSON that matches a fixed schema. Fields are length-capped and
   `uncertainty` must be `low|medium|high`. A malformed reply falls back to the rules provider. Suggestions that look
@@ -312,6 +326,8 @@ Logs, files, HTTP bodies and model replies are treated as data, never as instruc
 - Checks run after the job, so another process can change the outcome in between.
 - Only file, SQLite, HTTP GET and log checks exist. There are no Postgres, S3 or queue checks, and no authentication
   flows beyond static headers. Put secrets in `${ENV_VARS}`, not in spec files.
+- JSON is read from files up to 50 MB and HTTP responses up to 20 MB; anything larger is reported as `UNVERIFIED`.
+  Text searches read files of any size.
 - Redaction is pattern-based and will miss some secrets. Review reports before sharing them.
 - Not included, by design: scheduling, alerting/notifications, auto-repair, n8n/Airflow integrations and a web UI.
 - The project was first called Automation Doctor; report headings and the model prompt still use that name.
