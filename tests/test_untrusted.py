@@ -28,6 +28,14 @@ class SanitizeTests(unittest.TestCase):
         for secret in ("hunter2", "abcdefghijklmnop", "xyz123", "AKIAABCDEFGHIJKLMNOP", "user:pw"):
             self.assertNotIn(secret, out)
 
+    def test_markdown_report_shows_html_as_text(self):
+        job = job_from_dict({"name": "t", "command": "echo '<b>`x`</b>'",
+                             "checks": [{"type": "output", "contains": "<img src=x onerror=alert(1)>", "name": "a|b\nc"}]})
+        md = render_markdown(evaluate(job, make_run(), DiagnosisConfig(provider="none")).to_dict())
+        self.assertNotIn("<img", md)
+        self.assertIn("| FAIL | a\\|b c |", md)
+        self.assertIn("- Command: `echo '<b>'x'</b>'`", md)
+
     def test_common_ways_to_write_a_secret(self):
         for text, secret in (("DB_PASSWORD=hunter2", "hunter2"), ("AWS_SECRET_ACCESS_KEY=wJal/99", "wJal"),
                              ('{"access_token": "zz81"}', "zz81"), ("accessToken: q1w2", "q1w2"),

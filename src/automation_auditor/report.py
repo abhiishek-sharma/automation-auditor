@@ -58,13 +58,18 @@ def render_terminal(d: dict[str, Any], color: bool = False) -> str:
 
 
 def _md_cell(text: Any) -> str:
-    return clean_text(text, 400, keep="head").replace("|", "\\|").replace("\n", " ")
+    text = clean_text(text, 400, keep="head").replace("&", "&amp;").replace("<", "&lt;").replace("`", "&#96;")
+    return text.replace("|", "\\|").replace("\n", " ")
+
+
+def _md_code(text: Any) -> str:
+    return "`" + clean_text(text, 400, keep="head").replace("`", "'").replace("\n", " ") + "`"
 
 
 def render_markdown(d: dict[str, Any]) -> str:
     v, job, run = d["verdict"], d["job"], d["run"]
     out = [f"# {v['code']}: {_md_cell(job['name'])}", "", f"**{v['label']}**: {_md_cell(v['reason'])}", "",
-           f"- Schedule: {_md_cell(job['schedule'] or '-')}", f"- Command: `{_md_cell(job['command'])}`",
+           f"- Schedule: {_md_cell(job['schedule'] or '-')}", f"- Command: {_md_code(job['command'])}",
            f"- Expected outcome: {_md_cell(job['expected_outcome'] or '-')}",
            f"- Exit code: {_exit(run)}, timed out: {run['timed_out']}, started: {run['started_at_iso'] or '-'}, "
            f"duration: {_seconds(run['duration_seconds'])}", "", "## Checks", "", "| Status | Check | Expected | Actual |",
