@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import datetime as _dt
 import difflib
+import http.client
 import json
 import math
 import re
 import sqlite3
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -407,6 +409,32 @@ class SqliteCheck:
 
 # --------------------------------------------------------------------------- http check
 
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    """Follow redirects, but keep the spec's own headers (often a token) from reaching another server."""
+
+    def __init__(self, own_headers: set[str], follow: bool):
+        self.own_headers, self.follow = {h.lower() for h in own_headers}, follow
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not self.follow:
+            return None
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and not _same_server(req.full_url, newurl):
+            new.headers = {k: v for k, v in new.headers.items() if k.lower() not in self.own_headers}
+        return new
+
+
+def _same_server(old: str, new: str) -> bool:
+    a, b = urllib.parse.urlsplit(old), urllib.parse.urlsplit(new)
+    if a.hostname != b.hostname:
+        return False
+    default = {"http": 80, "https": 443}
+    ports = (a.port or default.get(a.scheme), b.port or default.get(b.scheme))
+    if (a.scheme, b.scheme, ports) == ("http", "https", (80, 443)):
+        return True  # the usual upgrade to https
+    return a.scheme == b.scheme and ports[0] == ports[1]
+
+
 class HttpCheck:
     """GET a URL; assert on status and (optionally) a JSON field or substring of the body."""
 
@@ -442,16 +470,19 @@ class HttpCheck:
         result.expected = "; ".join(exp)
 
         headers = {"User-Agent": "automation-auditor/0.1", "Accept": "application/json, */*"}
-        headers.update({str(k): str(v) for k, v in (check.get("headers") or {}).items()})
+        own = {str(k): str(v) for k, v in (check.get("headers") or {}).items()}
+        headers.update(own)
         req = urllib.request.Request(url, headers=headers, method="GET")
+        # A check that expects a redirect status looks at the redirect itself.
+        opener = urllib.request.build_opener(_Redirects(set(own), follow=not 300 <= expect_status < 400))
         t0 = time.monotonic()
         try:
-            with urllib.request.urlopen(req, timeout=float(check.get("timeout_seconds", 10))) as resp:
+            with opener.open(req, timeout=float(check.get("timeout_seconds", 10))) as resp:
                 status, body = resp.status, resp.read(MAX_BODY_BYTES + 1)
                 ctype = resp.headers.get("Content-Type", "")
         except urllib.error.HTTPError as exc:
             status, body, ctype = exc.code, exc.read(MAX_BODY_BYTES + 1), exc.headers.get("Content-Type", "")
-        except (urllib.error.URLError, OSError, ValueError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
             result.status = ERROR
             result.actual = f"request failed: {clean_text(getattr(exc, 'reason', exc), 200)}"
             return result

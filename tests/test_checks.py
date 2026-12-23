@@ -3,7 +3,7 @@ import os
 import sqlite3
 import time
 
-from automation_auditor.checks import ERROR, FAIL, PASS, run_checks
+from automation_auditor.checks import ERROR, FAIL, PASS, _same_server, run_checks
 from automation_auditor.config import ConfigError, job_from_dict, load_job
 
 from helpers import JsonServer, TempDirCase
@@ -250,3 +250,29 @@ class SpecMistakeTests(TempDirCase):
         spec.write_text("name: t\ncommand: 'true'\nchecks:\n"
                         "  - {type: file, path: d, json_field: date, op: equals, value: 2026-11-20}\n")
         self.assertEqual(load_job(spec).checks[0]["value"], "2026-11-20")
+
+
+class RedirectTests(TempDirCase):
+    HEADERS = {"Authorization": "Bearer abcdefgh123", "X-Api-Key": "k"}
+
+    def test_same_server_rule(self):
+        for old, new, same in (("http://a/x", "http://a/y", True), ("http://a/", "https://a/", True),
+                               ("https://a/", "http://a/", False), ("http://a/", "http://b/", False),
+                               ("http://a:1/", "http://a:2/", False), ("https://a/", "https://a:443/", True)):
+            with self.subTest(old=old, new=new):
+                self.assertEqual(_same_server(old, new), same)
+
+    def test_token_is_not_sent_to_another_server(self):
+        with JsonServer({"/land": (200, {})}) as other, JsonServer({"/land": (200, {})}) as s:
+            for target, sent in ((other, False), (s, True)):
+                s.routes["/go"] = (302, "", {"Location": target.url + "/land"})
+                r = check({"type": "http", "url": s.url + "/go", "headers": self.HEADERS}, self.ctx())
+                self.assertEqual(r.status, PASS, r.actual)
+                got = {k.lower() for k in target.headers[-1]}
+                self.assertEqual({"authorization", "x-api-key"} <= got, sent)
+                self.assertEqual({"authorization", "x-api-key"} & got != set(), sent)
+
+    def test_redirect_status_can_be_expected(self):
+        with JsonServer({"/go": (301, "", {"Location": "/land"}), "/land": (200, {})}) as s:
+            self.assertEqual(check({"type": "http", "url": s.url + "/go", "expect_status": 301}, self.ctx()).status, PASS)
+            self.assertEqual(check({"type": "http", "url": s.url + "/go"}, self.ctx()).status, PASS)
