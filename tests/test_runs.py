@@ -1,4 +1,5 @@
 """Real command-line runs of small jobs: what a user sees from start to verdict."""
+import datetime
 import json
 import os
 import signal
@@ -398,6 +399,55 @@ class PreviousRunTests(RunCase):
         self.assertEqual(self.day(100, "2026-12-03")[0], 0)
         self.assertIn("nothing to reset", self.cli("reset", "job.json", "--out", "elsewhere").out)
 
+    def days(self, sizes, **check):
+        """Exit codes for one run a day from Tuesday 2026-12-01 on; None leaves a day out."""
+        start = datetime.date(2026, 12, 1)
+        return [self.day(n, (start + datetime.timedelta(i)).isoformat(), **check)[0]
+                for i, n in enumerate(sizes) if n is not None]
+
+    def test_quiet_weekends_are_learned_and_still_watched(self):
+        week = [1000, 1000, 1000, 1000, 200, 150, 1000]  # Tuesday to Monday
+        self.assertEqual(self.days(week + week), [0] * 14)
+        code, text = self.day(100, "2026-12-19")
+        self.assertEqual(code, 1, text)  # half of a quiet Saturday
+        self.assertIn("the usual Saturday", text)
+        self.assertEqual(self.day(500, "2026-12-21")[0], 1)  # a bad Monday is not compared with the quiet Sunday
+        self.assertEqual(self.day(1000, "2026-12-21")[0], 0)
+
+    def test_weekend_without_quiet_days_is_held_to_the_usual_size(self):
+        self.assertEqual(self.days([1000] * 11), [0] * 11)
+        self.assertEqual(self.day(500, "2026-12-12")[0], 1)
+
+    def test_another_quiet_weekday_alarms_once_then_is_known(self):
+        week = [1000, 300, 1000, 1000, 1000, 1000, 1000]  # quiet on Wednesdays
+        self.assertEqual(self.days(week * 3), [0, 1, 0, 0, 0, 0, 0] + [0] * 14)
+
+    def test_a_job_that_stays_broken_does_not_become_quiet(self):
+        self.assertEqual(self.days([1000, 1000, 1000] + [450] * 10), [0] * 3 + [1] * 10)
+
+    def test_one_bad_day_does_not_make_a_quiet_weekday(self):
+        self.assertEqual(self.days([1000] * 8 + [450] + [1000] * 6 + [450]), [0] * 8 + [1] + [0] * 6 + [1])
+
+    def test_named_quiet_days(self):
+        week = [1000, 1000, 1000, 0, 0, 1000, 1000]
+        self.assertEqual(self.days(week * 2, quiet_days=["fri", "Saturday"], must_change=False), [0] * 14)
+        self.assertEqual(self.day(200, "2026-12-13", quiet_days=[])[0], 1)
+        self.assertEqual(self.day(0, "2026-12-15", quiet_days=["fri"])[0], 1)
+
+    def test_nothing_new_on_a_named_quiet_day(self):
+        self.assertEqual(self.day(50, "2026-12-04", must_change=True)[0], 0)
+        code, text = self.day(50, "2026-12-05", must_change=True)
+        self.assertEqual(code, 1, text)
+        self.assertIn('"quiet_days": ["sat"]', text)
+        self.assertEqual(self.day(50, "2026-12-05", must_change=True, quiet_days=["sat"])[0], 0)
+
+    def test_one_very_busy_day_does_not_raise_the_mark(self):
+        self.assertEqual(self.days([1000, 1000, 1000, 5000, 1000, 1000]), [0] * 6)
+
+    def test_weekly_job_is_compared_with_last_week(self):
+        self.assertEqual(self.day(1000, "2026-12-04")[0], 0)
+        self.assertEqual(self.day(300, "2026-12-19")[0], 1)
+
     def test_same_content_on_another_day(self):
         self.assertEqual(self.day(50, "2026-12-01", must_change=True)[0], 0)
         self.assertEqual(self.day(50, "2026-12-01", must_change=True)[0], 0)  # the same day run again
@@ -458,6 +508,7 @@ class PreviousRunTests(RunCase):
         for bad in ({}, {"path": "a", "db": "b", "query": "SELECT 1"}, {"db": "b"}, {"path": "a", "query": "SELECT 1"},
                     {"path": "a", "max_drop_percent": 120}, {"path": "a", "max_drop_percent": "a lot"},
                     {"path": "a", "max_rise_percent": -1}, {"path": "a", "must_change": "yes"},
+                    {"path": "a", "quiet_days": "sat"}, {"path": "a", "quiet_days": ["weekend"]},
                     {"db": "b", "query": "SELECT 1", "json_field": "x"}, {"db": "b", "query": "DELETE FROM x"}):
             with self.subTest(bad=bad):
                 self.spec([{"type": "previous", **bad}])

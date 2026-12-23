@@ -162,17 +162,18 @@ class RulesProvider:
                 f"The job exited 0 but its result is exactly the same as on {ev['same_as']} ({c['actual']}).",
                 "The source was not updated, so the job worked on an earlier day's data again.",
                 "Check the date or age of the source data before using it, and exit non-zero when it is old.",
-                "Check when the source was last updated. If nothing really changed, leave out must_change.", "medium",
+                "Check when the source was last updated. If nothing really changed, leave out must_change, "
+                "or list the weekdays without new data in quiet_days.", "medium",
                 "The content is certainly the same; it can still be right if nothing changed.")
         if isinstance(change, (int, float)) and change < 0:
             return self._d(
-                f"The job exited 0 but its result is {abs(change):.0f}% smaller than in the previous good run ({c['actual']}).",
+                f"The job exited 0 but its result is {abs(change):.0f}% smaller than in {ev.get('compared_with', 'a usual run')} ({c['actual']}).",
                 "The source delivered only part of its data, or the job stopped part-way.",
                 "Compare the number of records read with the number the source says it has, and exit non-zero on a gap.",
-                "Compare the source's record count with the previous run's.", "medium",
+                "Compare the source's record count with an earlier run's.", "medium",
                 "The drop is certain; it can still be right if there was less to do.")
         return self._d(
-            f"The job exited 0 but its result is much larger than in the previous good run ({c['actual']}).",
+            f"The job exited 0 but its result is much larger than in a usual run ({c['actual']}).",
             "The job ran twice, or the source delivered records more than once.",
             "Make the write idempotent: use a unique key, or replace the day's records instead of adding to them.",
             "Look for duplicate records and for a second run at the same time.", "medium",

@@ -136,9 +136,13 @@ def _history(job, args) -> History | None:
 def _emit(result, args, history: History | None = None) -> int:
     d = result.to_dict()
     exit_code = result.verdict.exit_code
-    if history and not args.no_save and exit_code == 0:  # only a good run may become the one to compare with
+    failed = [c for c in result.checks if c.status != "pass"]
+    # Only a good run may become the one to compare with. A run whose only fault is that it was too small is kept
+    # apart: if the same weekday is small again next week, that weekday is simply quiet.
+    low = bool(failed) and result.run.exit_code == 0 and all(c.evidence.get("only_too_low") for c in failed)
+    if history and not args.no_save and (exit_code == 0 or low):
         try:
-            history.save(result.job.variables.get("RUN_DATE", ""))
+            history.save(result.job.variables.get("RUN_DATE", ""), low=low)
         except OSError as exc:
             print(f"automation-auditor: error: could not save {history.path}: {exc}", file=sys.stderr)
             exit_code = CONFIG_ERROR_EXIT

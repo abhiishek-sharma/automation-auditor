@@ -27,6 +27,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
+from .history import WEEKDAYS, drop_percent, weekday
 from .sanitize import clean_obj, clean_text
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -586,10 +587,12 @@ class OutputCheck:
 # --------------------------------------------------------------------------- previous check
 
 class PreviousCheck:
-    """Compare the size of the result with the previous good run: half the data, or the same data again."""
+    """Compare the size of the result with earlier good runs: half the data, or the same data again."""
 
-    OPTIONS = {"path", "json_field", "db", "query", "params", "max_drop_percent", "max_rise_percent", "must_change"}
+    OPTIONS = {"path", "json_field", "db", "query", "params", "max_drop_percent", "max_rise_percent", "must_change",
+               "quiet_days"}
     DEFAULT_DROP = 30
+    DEFAULT_QUIET = ["sat", "sun"]
 
     @staticmethod
     def validate(check: dict[str, Any]) -> str | None:
@@ -613,15 +616,21 @@ class PreviousCheck:
                 return f"'{key}' must be a number" + (" from 0 to 100" if high == 100 else " of 0 or more")
         if not isinstance(check.get("must_change", False), bool):
             return f"'must_change' must be true or false (no quotes), got {check['must_change']!r}"
+        days = check.get("quiet_days", [])
+        if not isinstance(days, list) or not all(isinstance(d, str) and _full_weekday(d) for d in days):
+            return "'quiet_days' must be a list of weekdays such as [\"sat\", \"sun\"]"
         return None
 
     @staticmethod
     def evaluate(check: dict[str, Any], ctx: CheckContext) -> CheckResult:
+        today = weekday(ctx.run_date)
+        quiet_days = {_full_weekday(d) for d in check.get("quiet_days", PreviousCheck.DEFAULT_QUIET)}
+        nothing_ok = "quiet_days" in check and today in quiet_days  # the user said so; weekends are only a guess
         drop = float(check.get("max_drop_percent", PreviousCheck.DEFAULT_DROP))
         rise = float(check["max_rise_percent"]) if "max_rise_percent" in check else None
         must_change = check.get("must_change", False)
         subject = PreviousCheck._subject(check)
-        expected = [f"{subject} is at most {drop:g}% below the previous good run"]
+        expected = [f"{subject} is at most {drop:g}% below a usual run"]
         if rise is not None:
             expected.append(f"at most {rise:g}% above it")
         if must_change:
@@ -639,17 +648,18 @@ class PreviousCheck:
             if "path" in check:
                 result.evidence = {"file": Path(check["path"]).name, "exists": "does not exist" not in str(exc)}
             return result
-        if value == 0 and drop < 100:  # as a mark, zero would let every later run pass
+        if value == 0 and drop < 100 and not nothing_ok:  # as a mark, zero would let every later run pass
             result.status, result.actual = FAIL, f"{subject} = 0"
-            result.message = "There is nothing in the result. If that can be right, set max_drop_percent to 100"
+            result.message = "There is nothing in the result. If that can be right, " + (
+                f"list the quiet weekdays: \"quiet_days\": [\"{today[:3].lower()}\"]" if today else "set max_drop_percent to 100")
             result.evidence = {"value": 0, "previous": None}
             return result
 
         kind = "file" if "path" in check else "db"
         key = f"{check['name']}|{kind}|{check.get('json_field', '')}"
-        previous = ctx.history.last(key)
-        older = ctx.history.last(key, not_on=ctx.run_date) if must_change else None
-        ctx.history.measured[key] = {"value": value, "fingerprint": fingerprint}
+        previous, why = ctx.history.mark(key, value, drop, ctx.run_date, quiet_days)
+        older = ctx.history.last(key, not_on=ctx.run_date) if must_change and not nothing_ok else None
+        measured = ctx.history.measured[key] = {"value": value, "fingerprint": fingerprint}
         result.evidence = {"value": value, "previous": previous and {k: previous[k] for k in ("value", "run_date")}}
         if previous is None:
             result.actual = f"{subject} = {_amount(value)}"
@@ -657,22 +667,33 @@ class PreviousCheck:
             return result
         before = previous["value"]
         change = 0.0 if value == before else math.inf if before == 0 else (value - before) / abs(before) * 100
-        result.actual = f"{subject} = {_amount(value)}, previous good run ({previous['run_date']}) = {_amount(before)}"
+        mark = f"the usual {today}" if why == "weekday" else "a usual run"
+        result.actual = f"{subject} = {_amount(value)}, {mark} ({previous['run_date']}) = {_amount(before)}"
         if math.isfinite(change) and change:
             result.actual += f" ({abs(change):.0f}% {'less' if change < 0 else 'more'})"
         result.evidence["change_percent"] = round(change, 1) if math.isfinite(change) else "from zero"
+        result.evidence["compared_with"] = mark
         problems = []
-        if change < 0 and -change > drop:
-            problems.append("much less than in the previous good run")
-        if rise is not None and change > rise:
-            problems.append("much more than in the previous good run")
+        too_low = why != "first" and not nothing_ok and drop_percent(value, before) > drop
+        if too_low:
+            problems.append(f"much less than on {mark}" if why == "weekday" else f"much less than in {mark}")
+            measured["low"] = True
+        elif why != "usual":
+            measured["quiet"] = True  # not a mark for the other weekdays
+        if why == "first":
+            result.message = f"Less than usual, but this is the first {today} measured; later ones are compared with it"
+        if rise is not None and why == "usual" and change > rise:
+            problems.append(f"much more than in {mark}")
         if older and older.get("fingerprint") and older["fingerprint"] == fingerprint:
             result.evidence["same_as"] = older["run_date"]
             problems.append(f"exactly the same content as on {older['run_date']}")
+        result.evidence["only_too_low"] = too_low and len(problems) == 1
         if problems:
             result.status = FAIL
-            result.message = (" and ".join(problems).capitalize() + ". If this is the new normal, run: "
+            result.message = (_capital(" and ".join(problems)) + ". If this is the new normal, run: "
                               "automation-auditor reset <job spec>")
+            if today and not (rise is not None and change > rise):
+                result.message += f'. If every {today} is like this, add "quiet_days": ["{today[:3].lower()}"]'
         return result
 
     @staticmethod
@@ -725,6 +746,15 @@ class PreviousCheck:
         if isinstance(value, str) or not _is_number(value):
             raise _Unmeasurable(FAIL, f"first value = {show(value)}, which is not a number")
         return value, digest.hexdigest() if want_fingerprint else ""
+
+
+def _full_weekday(text: str) -> str:
+    """'sat' or 'Saturday' -> 'Saturday'; empty if it is not a weekday."""
+    return next((d for d in WEEKDAYS if text.lower() in (d.lower(), d[:3].lower())), "")
+
+
+def _capital(text: str) -> str:
+    return text[:1].upper() + text[1:]  # str.capitalize() would write "saturday"
 
 
 def _amount(value: float) -> str:
