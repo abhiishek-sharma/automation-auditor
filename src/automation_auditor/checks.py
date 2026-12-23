@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime as _dt
 import difflib
 import json
+import math
 import re
 import sqlite3
 import time
@@ -30,6 +31,7 @@ PASS, FAIL, ERROR = "pass", "fail", "error"
 MTIME_TOLERANCE_S = 1.0
 MAX_JSON_BYTES = 50_000_000  # JSON has to be loaded whole; text searches read any size in pieces
 MAX_BODY_BYTES = 20_000_000
+COMMON_OPTIONS = {"type", "name", "description"}
 OPS = {"exists", "equals", "not_equals", "non_empty", "empty", "gte", "lte", "gt", "lt", "contains", "matches"}
 
 
@@ -92,6 +94,8 @@ def assert_value(actual: Any, op: str, value: Any = None) -> bool:
     if op == "empty":
         return actual in (None, "", [], {})
     if op == "equals":
+        if isinstance(actual, bool) and not isinstance(value, bool):
+            return False  # Python says True == 1, but JSON true is not the number 1
         return actual == value
     if op == "not_equals":
         return actual != value
@@ -122,15 +126,50 @@ def show(value: Any, limit: int = 300) -> str:
 
 def _validate_op(check: dict[str, Any], key: str = "op") -> str | None:
     op = check.get(key)
-    if op not in OPS:
+    if not isinstance(op, str) or op not in OPS:
         return f"'{key}' must be one of {sorted(OPS)}"
-    if op not in {"exists", "non_empty", "empty"} and "value" not in check:
+    if op in {"exists", "non_empty", "empty"}:
+        return f"'value' has no effect with op '{op}'; use an op such as 'equals'" if "value" in check else None
+    if "value" not in check:
         return f"op '{op}' needs a 'value'"
+    if op in {"gte", "lte", "gt", "lt"} and not _is_number(check["value"]):
+        return f"op '{op}' needs a number as 'value', got {check['value']!r}"
+    if op in {"contains", "matches"} and check["value"] in (None, ""):
+        return f"op '{op}' needs a 'value' that is not empty"
     if op == "matches":
         try:
             re.compile(str(check["value"]))
         except re.error as exc:
             return f"invalid regex: {exc}"
+    return None
+
+
+def _is_number(value: Any) -> bool:
+    try:
+        return not isinstance(value, bool) and math.isfinite(float(value))
+    except (TypeError, ValueError):
+        return False
+
+
+def _validate_field_or_text(check: dict[str, Any]) -> str | None:
+    """Shared by file and http checks: a JSON field with an op, or a text search, not both."""
+    if "json_field" in check:
+        if not isinstance(check["json_field"], str) or not check["json_field"]:
+            return "'json_field' must be a path such as \"items.0.id\""
+        if "contains" in check:
+            return "use either 'json_field' or 'contains'; add a second check for the other"
+        check.setdefault("op", "exists")
+        return _validate_op(check)
+    for key in ("op", "value"):
+        if key in check:
+            return f"'{key}' needs a 'json_field' to look at"
+    return _validate_text(check, "contains") if "contains" in check else None
+
+
+def _validate_text(check: dict[str, Any], key: str) -> str | None:
+    value = check[key]
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)) or value == "":
+        return f"'{key}' must be text that is not empty, got {value!r}"
     return None
 
 
@@ -147,14 +186,15 @@ def _ts(ts: float) -> str:
 class FileCheck:
     """Expected file exists, (optionally) was written during this run, and has the right content."""
 
+    OPTIONS = {"path", "fresh", "json_field", "op", "value", "contains"}
+
     @staticmethod
     def validate(check: dict[str, Any]) -> str | None:
         if not isinstance(check.get("path"), str) or not check["path"]:
             return "'path' is required"
-        if "json_field" in check or "op" in check:
-            check.setdefault("op", "exists")
-            return _validate_op(check)
-        return None
+        if not isinstance(check.get("fresh", False), bool):
+            return f"'fresh' must be true or false (no quotes), got {check['fresh']!r}"
+        return _validate_field_or_text(check)
 
     @staticmethod
     def evaluate(check: dict[str, Any], ctx: CheckContext) -> CheckResult:
@@ -272,6 +312,8 @@ def _nearby(path: Path, started_at: float | None, limit: int = 15) -> list[dict[
 class SqliteCheck:
     """Run a read-only query and assert on the row count or the first value."""
 
+    OPTIONS = {"db", "query", "params", "expect_rows", "expect_scalar", "evidence_query", "evidence_params"}
+
     @staticmethod
     def validate(check: dict[str, Any]) -> str | None:
         if not isinstance(check.get("db"), str) or not check["db"]:
@@ -282,6 +324,11 @@ class SqliteCheck:
             return "'query' must be a SELECT (checks are read-only)"
         if "expect_rows" not in check and "expect_scalar" not in check:
             return "set 'expect_rows' or 'expect_scalar', e.g. {\"op\": \"equals\", \"value\": 1}"
+        for key in ("params", "evidence_params"):
+            if not isinstance(check.get(key, []), (list, dict)):
+                return f"'{key}' must be a list, e.g. [\"A-1001\"]"
+        if not isinstance(check.get("evidence_query", ""), str):
+            return "'evidence_query' must be text"
         for key in ("expect_rows", "expect_scalar"):
             if key in check:
                 if not isinstance(check[key], dict):
@@ -363,15 +410,22 @@ class SqliteCheck:
 class HttpCheck:
     """GET a URL; assert on status and (optionally) a JSON field or substring of the body."""
 
+    OPTIONS = {"url", "expect_status", "json_field", "op", "value", "contains", "headers", "timeout_seconds"}
+
     @staticmethod
     def validate(check: dict[str, Any]) -> str | None:
         url = check.get("url")
         if not isinstance(url, str) or not re.match(r"(?i)^https?://", url):
             return "'url' must be an http(s) URL"
-        if "json_field" in check:
-            check.setdefault("op", "exists")
-            return _validate_op(check)
-        return None
+        if re.search(r"[\s\x00-\x1f]", url):
+            return "'url' contains a space or line break; write a space as %20"
+        if not re.fullmatch(r"[1-5]\d\d", str(check.get("expect_status", 200))):
+            return f"'expect_status' must be one HTTP status such as 200, got {check['expect_status']!r}"
+        if not isinstance(check.get("headers") or {}, dict):
+            return "'headers' must be an object, e.g. {\"Accept\": \"application/json\"}"
+        if not _is_number(check.get("timeout_seconds", 10)) or float(check.get("timeout_seconds", 10)) <= 0:
+            return "'timeout_seconds' must be a number above 0"
+        return _validate_field_or_text(check)
 
     @staticmethod
     def evaluate(check: dict[str, Any], ctx: CheckContext) -> CheckResult:
@@ -441,6 +495,8 @@ class HttpCheck:
 class OutputCheck:
     """Assert on the job's own stdout/stderr (e.g. 'rows written: N', no 'WARNING')."""
 
+    OPTIONS = {"stream", "contains", "not_contains", "matches"}
+
     @staticmethod
     def validate(check: dict[str, Any]) -> str | None:
         if check.get("stream", "stdout") not in {"stdout", "stderr"}:
@@ -448,6 +504,9 @@ class OutputCheck:
         keys = [k for k in ("contains", "not_contains", "matches") if k in check]
         if len(keys) != 1:
             return "set exactly one of 'contains', 'not_contains', 'matches'"
+        problem = _validate_text(check, keys[0])
+        if problem:
+            return problem
         if keys[0] == "matches":
             try:
                 re.compile(str(check["matches"]))

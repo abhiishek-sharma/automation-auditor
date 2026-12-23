@@ -85,6 +85,11 @@ def _read(path: str | None) -> str:
     return Path(path).read_text(encoding="utf-8", errors="replace") if path else ""
 
 
+def _warn(job) -> None:
+    for w in job.warnings:
+        print(f"automation-auditor: warning: {w}", file=sys.stderr)
+
+
 def _emit(result, args) -> int:
     d = result.to_dict()
     if not args.no_save:
@@ -119,6 +124,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
         if args.cmd == "validate":
             job = load_job(args.job, variables=_vars(args.var))
+            _warn(job)
             print(f"ok: {job.name}: {len(job.checks)} check(s): " + ", ".join(c["type"] for c in job.checks))
             return 0
 
@@ -128,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
         if run_date is None and started is not None:  # inspecting a past run: ${RUN_DATE} is that run's date
             run_date = _dt.date.fromtimestamp(started).isoformat()
         job = load_job(args.job, variables=_vars(args.var), run_date=run_date)
+        _warn(job)
         diag = resolve_settings(job.diagnosis, provider=args.provider, model=args.model)
         if args.cmd == "run":
             run = run_job(job)

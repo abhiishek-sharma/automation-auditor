@@ -4,7 +4,7 @@ import sqlite3
 import time
 
 from automation_auditor.checks import ERROR, FAIL, PASS, run_checks
-from automation_auditor.config import ConfigError, job_from_dict
+from automation_auditor.config import ConfigError, job_from_dict, load_job
 
 from helpers import JsonServer, TempDirCase
 
@@ -187,3 +187,66 @@ class LargeInputTests(TempDirCase):
         self.assertEqual(check({"type": "file", "path": "b.json", **field}, self.ctx()).status, PASS)
         with JsonServer({"/api": (200, body)}) as s:
             self.assertEqual(check({"type": "http", "url": s.url + "/api", **field}, self.ctx()).status, PASS)
+
+
+class SpecMistakeTests(TempDirCase):
+    """A mistake in a spec must be reported, because an ignored one lets a bad outcome pass."""
+
+    def test_check_mistakes_are_rejected(self):
+        f, h, o = {"type": "file", "path": "a"}, {"type": "http", "url": "http://x/"}, {"type": "output"}
+        q = {"type": "sqlite", "db": "a", "query": "SELECT ?", "expect_rows": {"op": "exists"}}
+        for bad in (
+            {"type": ["file"]}, {**f, "contain": "x"}, {**f, "frsh": True}, {**f, "fresh": "no"}, {**f, "op": "gt", "value": 1},
+            {**f, "json_field": "x", "contains": "y"}, {**f, "json_field": "x", "op": "gt", "value": "many"},
+            {**f, "json_field": "x", "op": ["gt"], "value": 1}, {**f, "json_field": "x", "value": 5},
+            {**f, "json_field": 0}, {**f, "contains": ""}, {**f, "contains": ["a", "b"]},
+            {**h, "op": "non_empty"}, {**h, "expect_status": [200, 201]}, {**h, "headers": ["a"]},
+            {**h, "url": "http://x/a b"}, {**h, "timeout_seconds": 0},
+            {**o, "contains": None}, {**o, "matches": ""}, {**q, "params": "ab"},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                job_from_dict({"name": "t", "command": "true", "checks": [bad]})
+
+    def test_job_mistakes_are_rejected(self):
+        good = {"name": "t", "command": "true", "checks": [{"type": "output", "contains": "x"}]}
+        for bad in ({"timeout_seconds": None}, {"timeout_seconds": "ten"}, {"timeout_seconds": -1}, {"timeout_seconds": 0},
+                    {"shell": "false"}, {"command": "echo 'oops"}, {"env": {"A": None}},
+                    {"diagnosis": {"timeout_seconds": None}}, {"diagnosis": {"allow_remote": "no"}}):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                job_from_dict({**good, **bad})
+        self.assertEqual(job_from_dict({**good, "timeout_seconds": "30"}).timeout_seconds, 30)  # from ${VAR}
+
+    def test_likely_mistakes_are_pointed_out(self):
+        checks = [{"type": "output", "contains": "x"}]
+        job = job_from_dict({"name": "t", "command": "echo x > out.txt", "timeout_second": 5, "_note": "ok", "checks": checks})
+        self.assertEqual(len(job.warnings), 2)
+        self.assertIn("shell", job.warnings[0])
+        self.assertIn("timeout_second", job.warnings[1])
+        self.assertEqual(job_from_dict({"name": "t", "command": "a | b", "shell": True, "checks": checks}).warnings, [])
+
+    def test_check_name_may_be_a_number_or_blank(self):
+        job = job_from_dict({"name": "t", "command": "true", "checks": [
+            {"type": "output", "contains": "x", "name": 2026}, {"type": "output", "contains": "x", "name": None}]})
+        self.assertEqual([c["name"] for c in job.checks], ["2026", "output check 2"])
+
+    def test_json_true_is_not_one(self):
+        (self.dir / "d.json").write_text('{"n": true}')
+        spec = {"type": "file", "path": "d.json", "json_field": "n", "op": "equals"}
+        self.assertEqual(check({**spec, "value": 1}, self.ctx()).status, FAIL)
+        self.assertEqual(check({**spec, "value": True}, self.ctx()).status, PASS)
+
+    def test_byte_order_mark_and_broken_or_dated_yaml(self):
+        spec = self.dir / "job.json"
+        spec.write_bytes(b"\xef\xbb\xbf" + b'{"name":"t","command":"true","checks":[{"type":"output","contains":"x"}]}')
+        self.assertEqual(load_job(spec).name, "t")
+        try:
+            import yaml  # noqa: F401
+        except ImportError:
+            self.skipTest("PyYAML not installed (optional extra)")
+        spec = self.dir / "job.yaml"
+        spec.write_text("a: [1\nb: }")
+        with self.assertRaises(ConfigError):
+            load_job(spec)
+        spec.write_text("name: t\ncommand: 'true'\nchecks:\n"
+                        "  - {type: file, path: d, json_field: date, op: equals, value: 2026-11-20}\n")
+        self.assertEqual(load_job(spec).checks[0]["value"], "2026-11-20")
