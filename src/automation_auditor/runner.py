@@ -7,11 +7,11 @@ import shlex
 import subprocess
 import time
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .config import Job
-from .sanitize import clean_text
+from .sanitize import redact, strip_control
 
 STORED_OUTPUT_CHARS = 16_000
 
@@ -32,6 +32,8 @@ class RunRecord:
     stdout_chars: int = 0
     stderr_chars: int = 0
     launch_error: str = ""
+    # Whole output (control characters stripped, not redacted). Only the output checks read it; it is never reported.
+    full_output: dict[str, str] = field(default_factory=dict, repr=False)
 
     @property
     def duration_seconds(self) -> float | None:
@@ -45,6 +47,7 @@ class RunRecord:
 
     def to_dict(self) -> dict:
         d = asdict(self)
+        d.pop("full_output")
         d["duration_seconds"] = self.duration_seconds
         d["started_at_iso"] = iso(self.started_at)
         d["finished_at_iso"] = iso(self.finished_at)
@@ -109,11 +112,25 @@ def inspect_run(job: Job, *, exit_code: int, stdout: str = "", stderr: str = "",
 
 
 def _store_output(record: RunRecord, out: bytes, err: bytes) -> None:
-    out_s = out.decode("utf-8", errors="replace")
-    err_s = err.decode("utf-8", errors="replace")
+    out_s = strip_control(out.decode("utf-8", errors="replace"))
+    err_s = strip_control(err.decode("utf-8", errors="replace"))
+    record.full_output = {"stdout": out_s, "stderr": err_s}
     record.stdout_chars, record.stderr_chars = len(out_s), len(err_s)
-    record.stdout = clean_text(out_s, STORED_OUTPUT_CHARS)
-    record.stderr = clean_text(err_s, STORED_OUTPUT_CHARS)
+    record.stdout, record.stderr = _report_tail(out_s), _report_tail(err_s)
+
+
+def _report_tail(text: str) -> str:
+    """Redacted tail for the report. Only the end is redacted, so a huge log stays fast."""
+    margin = 4096
+    if len(text) <= STORED_OUTPUT_CHARS + margin:
+        text, dropped = redact(text), 0
+    else:
+        dropped = len(text) - STORED_OUTPUT_CHARS - margin
+        window = text[dropped:]
+        # The cut may fall inside a secret, so drop the first (partial) word.
+        text = redact(window.split(None, 1)[1] if len(window.split(None, 1)) > 1 else "")
+    dropped += max(0, len(text) - STORED_OUTPUT_CHARS)
+    return f"[...{dropped} chars trimmed...]\n{text[-STORED_OUTPUT_CHARS:]}" if dropped else text
 
 
 def parse_time(value: str | None) -> float | None:

@@ -435,15 +435,18 @@ class OutputCheck:
     @staticmethod
     def evaluate(check: dict[str, Any], ctx: CheckContext) -> CheckResult:
         stream = check.get("stream", "stdout")
-        text = getattr(ctx.run, stream)
+        text = ctx.run.full_output.get(stream, getattr(ctx.run, stream))  # the whole log, not the report's tail
         result = CheckResult(name=check["name"], type="output", status=PASS, expected="", actual="",
                              evidence={"stream": stream})
         if "contains" in check:
             ok = str(check["contains"]) in text
             result.expected = f"{stream} contains {check['contains']!r}"
         elif "not_contains" in check:
-            ok = str(check["not_contains"]) not in text
+            pos = text.find(str(check["not_contains"]))
+            ok = pos < 0
             result.expected = f"{stream} does not contain {check['not_contains']!r}"
+            if not ok:
+                result.evidence["found_in"] = clean_text(text[max(0, pos - 200):pos + 600], 800, keep="head")
         else:
             m = re.search(str(check["matches"]), text)
             ok = m is not None
