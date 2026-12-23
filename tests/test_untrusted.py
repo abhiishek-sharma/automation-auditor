@@ -63,6 +63,15 @@ class SanitizeTests(unittest.TestCase):
         bundle = build_bundle(job, run, results, classify(run, results))
         self.assertLessEqual(len(json.dumps(bundle)), MAX_BUNDLE_CHARS * 1.5)
 
+    def test_bundle_is_bounded_with_many_failing_checks(self):
+        job = job_from_dict({"name": "t", "command": "true", "checks": [{"type": "file", "path": "a"}]})
+        results = [CheckResult(name=f"check {i} " + "n" * 60, type="output", status=FAIL, expected="e" * 900,
+                               actual="a" * 900, evidence={"tail": "z" * 5000}) for i in range(40)]
+        run = make_run()
+        bundle = build_bundle(job, run, results, classify(run, results))
+        self.assertLessEqual(len(json.dumps(bundle)), MAX_BUNDLE_CHARS)
+        self.assertEqual(len(bundle["failed_or_errored_checks"]) + bundle["failed_checks_left_out"], 40)
+
     def test_html_escapes_everything(self):
         job = job_from_dict({"name": "t", "command": "<script>alert(1)</script>",
                              "checks": [{"type": "file", "path": "a"}]})
