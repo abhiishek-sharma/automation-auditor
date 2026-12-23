@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import json
+import re
 import sys
 import traceback
 from pathlib import Path
@@ -94,6 +95,22 @@ def _read(path: str | None) -> str:
     return Path(path).read_text(encoding="utf-8", errors="replace") if path else ""
 
 
+def _read_record(path: str) -> dict:
+    try:
+        rec = json.loads(_read(path))
+    except json.JSONDecodeError as exc:
+        raise ConfigError(f"{path}: invalid JSON: {exc}") from exc
+    if not isinstance(rec, dict):
+        raise ConfigError(f"{path}: a run record must be an object such as {{\"exit_code\": 0}}")
+    code = rec.get("exit_code")
+    if code is not None and (isinstance(code, bool) or not re.fullmatch(r"-?\d+", str(code))):
+        raise ConfigError(f"{path}: exit_code must be a whole number, got {code!r}")
+    for key in ("stdout", "stderr", "stdout_file", "stderr_file"):
+        if not isinstance(rec.get(key) or "", str):
+            raise ConfigError(f"{path}: {key} must be text")
+    return rec
+
+
 def _warn(job) -> None:
     for w in job.warnings:
         print(f"automation-auditor: warning: {w}", file=sys.stderr)
@@ -137,7 +154,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ok: {job.name}: {len(job.checks)} check(s): " + ", ".join(c["type"] for c in job.checks))
             return 0
 
-        rec = json.loads(_read(args.run_record)) if args.cmd == "inspect" and args.run_record else {}
+        rec = _read_record(args.run_record) if args.cmd == "inspect" and args.run_record else {}
         started_text = args.started_at or rec.get("started_at") if args.cmd == "inspect" else None
         started = parse_time(started_text)
         run_date = args.run_date
@@ -154,6 +171,9 @@ def main(argv: list[str] | None = None) -> int:
             exit_code = args.exit_code if args.exit_code is not None else rec.get("exit_code")
             if exit_code is None:
                 raise ConfigError("inspect needs --exit-code or a run record with exit_code")
+            finished = parse_time(args.finished_at or rec.get("finished_at"))
+            if started is not None and finished is not None and finished < started:
+                raise ConfigError("the run's finish time is before its start time")
             base = Path(args.run_record).parent if args.run_record else Path.cwd()
             def rec_file(key: str) -> str:
                 return _read(str(base / rec[key])) if rec.get(key) else ""
@@ -162,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
                 stdout=_read(args.stdout_file) if args.stdout_file else rec.get("stdout", "") or rec_file("stdout_file"),
                 stderr=_read(args.stderr_file) if args.stderr_file else rec.get("stderr", "") or rec_file("stderr_file"),
                 started_at=started,
-                finished_at=parse_time(args.finished_at or rec.get("finished_at")))
+                finished_at=finished)
         return _emit(evaluate(job, run, diag), args)
     except (ConfigError, OSError, json.JSONDecodeError, ValueError) as exc:
         print(f"automation-auditor: error: {exc}", file=sys.stderr)

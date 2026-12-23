@@ -169,3 +169,23 @@ class StoppingTests(RunCase):
         r = self.run_job([DONE], sh("kill -9 $$"))
         self.assertEqual(r.returncode, 2)
         self.assertIn("killed by signal SIGKILL", r.out)
+
+
+class InspectTests(RunCase):
+    def inspect(self, record):
+        (self.dir / "rec.json").write_text(record if isinstance(record, str) else json.dumps(record))
+        self.spec([DONE])
+        return self.cli("inspect", "job.json", "--run-record", "rec.json").returncode
+
+    def test_bad_records_are_config_errors(self):
+        for bad in ("{", [1], {}, {"exit_code": "zero"}, {"exit_code": True}, {"exit_code": [0]},
+                    {"exit_code": 0, "stdout": ["done"]}, {"exit_code": 0, "started_at": "yesterday"},
+                    {"exit_code": 0, "started_at": "2026-11-20T02:00", "finished_at": "2026-11-20T01:00"}):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.inspect(bad), 4)
+
+    def test_good_records(self):
+        for good in ({"exit_code": "0"}, {"exit_code": 0, "started_at": "2026-11-20T01:30:00Z"},
+                     {"exit_code": 0, "started_at": 1795000000, "finished_at": 1795000004.5}):
+            with self.subTest(good=good):
+                self.assertEqual(self.inspect({"stdout": "done", **good}), 0)
