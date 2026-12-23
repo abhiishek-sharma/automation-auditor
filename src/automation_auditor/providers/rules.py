@@ -8,17 +8,15 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ..evidence import last_exception
 from .base import Diagnosis
 
 _RETRY_RE = re.compile(r"(?i)\bretr(ying|ied)\b(?! (tomorrow|later|next))|\battempt\s*#?([2-9]|\d\d)|\bretry\s*#?\d")
-_LOG_ERROR_RE = re.compile(r"(?i)(fatal|exception|\berror\b|cannot|can't|failed|not found|no such|denied|refused|timed out"
-                           r"|no space|too large|killed)")
-_LOG_SKIP_RE = re.compile(r"(?i)(\bskip|nothing to do|no new data|already running|another (run|instance)|lock ?file)")
 _DATE_RE = re.compile(r"\b\d{4}-\d\d-\d\d\b")
 _DUPLICATE_QUERY_RE = re.compile(r"(?is)\bhaving\b.*>\s*1\b|\bcount\s*\(\s*\*\s*\)\s*-\s*count\s*\(\s*distinct")
 _EMPTY_VALUE_RE = re.compile(r"[:=]\s*(\[\s*\]|\{\s*\}|null|none|false|0|\"\"|'')[\s\]}]*$", re.I)
 _ERRORISH_RE = re.compile(r"(?i)(fatal|traceback|exception|error|cannot|warn(ing)?|timeout|timed out|partial|failed)")
-_EXC_LINE_RE = re.compile(r"^\s*[A-Za-z_][\w.]*(Error|Exception|Timeout)\b:?.*$", re.M)
+
 
 
 def _first_line_matching(text: str, pattern: re.Pattern[str]) -> str:
@@ -35,7 +33,7 @@ class RulesProvider:
         d = self._explain(bundle)
         if bundle.get("verdict") != "REPORTED_FAILURE" and bundle.get("failed_or_errored_checks"):
             run = bundle.get("run", {})
-            clue = _log_clue(run.get("stderr_tail", "")) or _log_clue(run.get("stdout_tail", ""))
+            clue = run.get("log_clue", "")
             if clue and clue[:60] not in d.likely_cause:
                 d.likely_cause += f" The job's log says: {clue!r}."
         return d
@@ -63,7 +61,7 @@ class RulesProvider:
                            "Check what the job was waiting for after its last output.", "medium",
                            "The log shows where the job stopped, not why.")
         if verdict == "REPORTED_FAILURE":
-            line = (_last_exception(logs) or _first_line_matching(run.get("stderr_tail", ""), _ERRORISH_RE)
+            line = (last_exception(logs) or _first_line_matching(run.get("stderr_tail", ""), _ERRORISH_RE)
                     or _first_line_matching(logs, _ERRORISH_RE) or "no error line found in the log tail")
             return self._d(f"The job reported failure ({bundle.get('verdict_reason')}).",
                            f"See the job's own error output: {line}",
@@ -76,7 +74,7 @@ class RulesProvider:
             if c["type"] == "file" and ev.get("exists") is False:
                 # A log written next to the output is not "the output under another name".
                 written = [f for f in ev.get("nearby_files", []) if isinstance(f, dict) and f.get("modified_during_run")
-                           and f.get("name_similarity", 0) >= 0.5]
+                           and f.get("name_similarity", 0) >= 0.6]
                 expected_name = ev.get("file") or str(ev.get("path", "")).rsplit("/", 1)[-1]
                 if written:
                     best = max(written, key=lambda f: f.get("name_similarity", 0))
@@ -128,7 +126,7 @@ class RulesProvider:
                     "Check the upstream service's health for this run window.", "medium" if hint else "high",
                     "The body shows the symptom; the upstream root cause is not visible from here.")
             if c["type"] == "output":
-                exc_line = _last_exception(logs)
+                exc_line = last_exception(logs)
                 return self._d(f"The job exited 0 but its own output failed a check: {c['expected']}.",
                                "The job logged a problem (or missed its success marker) but still exited 0; "
                                "it may have swallowed an error" + (f" ({exc_line})" if exc_line else "") + ".",
@@ -220,16 +218,6 @@ class RulesProvider:
         return Diagnosis(diagnosis=diagnosis, likely_cause=cause, suggested_fix=fix, next_step=step,
                          uncertainty=unc, uncertainty_reason=why, provider=self.name, model="heuristics-v1",
                          latency_ms=0)
-
-
-def _log_clue(text: str) -> str:
-    """The log line most likely to matter: an exception, then an error, then a note that work was skipped."""
-    return _last_exception(text) or _first_line_matching(text, _LOG_ERROR_RE) or _first_line_matching(text, _LOG_SKIP_RE)
-
-
-def _last_exception(text: str) -> str:
-    found = [m.group(0).strip() for m in _EXC_LINE_RE.finditer(text)]
-    return found[-1][:200] if found else ""
 
 
 def _compare(expected: str, subject: str, actual: Any) -> tuple[str | None, float, float]:

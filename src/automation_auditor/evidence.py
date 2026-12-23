@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from .checks import FAIL, PASS, CheckResult
@@ -12,6 +13,11 @@ from .sanitize import clean_obj, clean_text
 
 MAX_BUNDLE_CHARS = 6000
 LOG_TAIL_CHARS = 1000
+
+_EXC_LINE_RE = re.compile(r"^[ \t]*[A-Za-z_][\w.]*(Error|Exception|Timeout)\b:?.*$", re.M)
+_LOG_ERROR_RE = re.compile(r"(?i)(fatal|exception|\berror\b|cannot|can't|failed|not found|no such|denied|refused|timed out"
+                           r"|no space|too large|killed)")
+_LOG_SKIP_RE = re.compile(r"(?i)(\bskip|nothing to do|no new data|already running|another (run|instance)|lock ?file)")
 
 
 def build_bundle(job: Job, run: RunRecord, results: list[CheckResult], verdict: Verdict) -> dict[str, Any]:
@@ -30,6 +36,8 @@ def build_bundle(job: Job, run: RunRecord, results: list[CheckResult], verdict: 
             "timed_out": run.timed_out,
             "launch_error": clean_text(run.launch_error, 300),
             "duration_seconds": run.duration_seconds,
+            "log_clue": log_clue(run.full_output.get("stderr", run.stderr))
+            or log_clue(run.full_output.get("stdout", run.stdout)),
             "stdout_tail": clean_text(run.stdout, LOG_TAIL_CHARS),
             "stderr_tail": clean_text(run.stderr, LOG_TAIL_CHARS),
         },
@@ -64,3 +72,19 @@ def _shrink_logs(bundle: dict[str, Any], limit: int) -> None:
 def _shrink_evidence(bundle: dict[str, Any]) -> None:
     for check in bundle["failed_or_errored_checks"]:
         check["evidence"] = clean_obj(check["evidence"], 120)
+
+
+def log_clue(text: str) -> str:
+    """The log line most likely to matter: an exception, then an error, then a note that work was skipped.
+
+    It is looked for in the whole log, because a long log pushes it out of the tail.
+    """
+    line = last_exception(text)
+    for pattern in (_LOG_ERROR_RE, _LOG_SKIP_RE):
+        line = line or next((ln for ln in text.splitlines() if pattern.search(ln)), "")
+    return clean_text(line.strip(), 200, keep="head")
+
+
+def last_exception(text: str) -> str:
+    found = [m.group(0).strip() for m in _EXC_LINE_RE.finditer(text)]
+    return found[-1][:200] if found else ""

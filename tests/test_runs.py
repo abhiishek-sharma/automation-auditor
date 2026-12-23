@@ -283,7 +283,9 @@ class ExplanationTests(RunCase):
     def test_log_line_that_explains_the_failure_is_quoted(self):
         for script, clue in (("echo 'jq: command not found' >&2; : > o.csv", "jq: command not found"),
                              ("echo 'lock file found, another run in progress'", "another run in progress")):
-            self.assertIn(clue, self.explain([{"type": "file", "path": "o.csv", "contains": "id"}], sh(script)))
+            for tail in ("", "; seq 1 4000"):  # a long log must not push the line out of sight
+                text = self.explain([{"type": "file", "path": "o.csv", "contains": "id"}], sh(script + tail))
+                self.assertIn(clue, text)
 
     def test_log_next_to_the_output_is_not_taken_for_the_output(self):
         text = self.explain([{"type": "file", "path": "latest.json"}], sh("echo x > cron.out"))
