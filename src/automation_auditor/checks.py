@@ -296,7 +296,7 @@ class SqliteCheck:
             result.actual = "database file does not exist"
             return result
         try:
-            conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+            conn = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
         except sqlite3.Error as exc:
             result.status, result.actual = ERROR, f"cannot open database: {exc}"
             return result
@@ -305,14 +305,20 @@ class SqliteCheck:
             cur = conn.execute(check["query"], check.get("params", []))
             cols = [d[0] for d in cur.description or []]
             rows = cur.fetchmany(500)
+            row_count = len(rows)
+            while batch := cur.fetchmany(10_000):  # keep the sample small, but count every row
+                row_count += len(batch)
             result.evidence["columns"] = cols
             result.evidence["rows_sample"] = [list(r) for r in rows[:10]]
-            result.evidence["row_count"] = len(rows)
+            result.evidence["row_count"] = row_count
             if check.get("evidence_query"):
-                ecur = conn.execute(check["evidence_query"], check.get("evidence_params", []))
                 result.evidence["evidence_query"] = check["evidence_query"]
-                result.evidence["evidence_columns"] = [d[0] for d in ecur.description or []]
-                result.evidence["evidence_rows"] = [list(r) for r in ecur.fetchmany(20)]
+                try:
+                    ecur = conn.execute(check["evidence_query"], check.get("evidence_params", []))
+                    result.evidence["evidence_columns"] = [d[0] for d in ecur.description or []]
+                    result.evidence["evidence_rows"] = [list(r) for r in ecur.fetchmany(20)]
+                except sqlite3.Error as exc:  # extra detail only; it must not change the result
+                    result.evidence["evidence_error"] = f"evidence_query failed: {exc}"
         except sqlite3.Error as exc:
             result.status, result.actual = ERROR, f"query failed: {exc}"
             return result
@@ -322,8 +328,8 @@ class SqliteCheck:
         actual_parts, failed = [], []
         if "expect_rows" in check:
             e = check["expect_rows"]
-            actual_parts.append(f"row count = {len(rows)}")
-            if not assert_value(len(rows), e["op"], e.get("value")):
+            actual_parts.append(f"row count = {row_count}")
+            if not assert_value(row_count, e["op"], e.get("value")):
                 failed.append(describe_expectation(e["op"], e.get("value"), "row count"))
         if "expect_scalar" in check:
             e = check["expect_scalar"]

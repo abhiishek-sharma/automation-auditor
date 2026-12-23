@@ -64,3 +64,34 @@ class LongLogTests(RunCase):
         self.assertLess(len(run["stdout"]), 17_000)
         self.assertNotIn("hunter2", run["stdout"])
         self.assertNotIn("full_output", run)
+
+
+class SqliteRunTests(RunCase):
+    def db(self, rows, name="o.db"):
+        conn = sqlite3.connect(self.dir / name)
+        conn.execute("CREATE TABLE o(i)")
+        conn.executemany("INSERT INTO o VALUES (?)", [(i,) for i in range(rows)])
+        conn.commit()
+        conn.close()
+
+    def rows_check(self, op, value, **extra):
+        return [{"type": "sqlite", "db": "o.db", "query": "SELECT * FROM o", "expect_rows": {"op": op, "value": value},
+                 **extra}]
+
+    def test_every_row_is_counted(self):
+        self.db(12_345)
+        self.assertEqual(self.run_job(self.rows_check("equals", 12_345)).returncode, 0)
+        r = self.run_job(self.rows_check("lte", 500))
+        self.assertEqual(r.returncode, 1, r.out)
+        self.assertIn("row count = 12345", r.out)
+
+    def test_broken_evidence_query_does_not_hide_the_failure(self):
+        self.db(0)
+        r = self.run_job(self.rows_check("gt", 0, evidence_query="SELECT nope FROM o"))
+        self.assertEqual(r.returncode, 1, r.out)
+        self.assertIn("evidence_query failed", self.report()["checks"][0]["evidence"]["evidence_error"])
+
+    def test_special_characters_in_the_database_name(self):
+        self.db(1, "o#1 50%?.db")
+        r = self.run_job([{**self.rows_check("equals", 1)[0], "db": "o#1 50%?.db"}])
+        self.assertEqual(r.returncode, 0, r.out)
