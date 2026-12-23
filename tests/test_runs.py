@@ -104,3 +104,27 @@ class ExitCodeTests(RunCase):
             with self.subTest(args=args):
                 self.assertEqual(self.cli(*args).returncode, 4)
         self.assertEqual(self.cli("--help").returncode, 0)
+
+
+class RunDateTests(RunCase):
+    FILE = [{"type": "file", "path": "r-${RUN_DATE}"}]
+
+    def test_job_and_checks_get_the_same_date(self):
+        touch = sh('touch "r-$RUN_DATE"')
+        self.assertEqual(self.run_job(self.FILE, touch, env={"RUN_DATE": "2020-01-01"}).returncode, 0)
+        r = self.run_job(self.FILE, touch, "--run-date", "2026-01-02", env={"RUN_DATE": "2020-01-01"})
+        self.assertEqual(r.returncode, 0, r.out)
+        self.assertTrue((self.dir / "r-2026-01-02").exists())
+
+    def test_run_date_must_be_a_date(self):
+        for bad in ("20/11/2026", "2026-13-01", "today"):
+            self.assertEqual(self.run_job(self.FILE, "true", "--run-date", bad).returncode, 4)
+
+    def test_inspect_uses_the_date_where_the_job_ran(self):
+        (self.dir / "r-2026-11-20").write_text("x")
+        self.spec(self.FILE)
+        for zone in ("UTC", "Asia/Kolkata", "America/New_York"):
+            for started in ("2026-11-20T01:30:00+05:30", "2026-11-20T23:30:00-05:00", "2026-11-20T01:30:00"):
+                with self.subTest(zone=zone, started=started):
+                    r = self.cli("inspect", "job.json", "--exit-code", "0", "--started-at", started, env={"TZ": zone})
+                    self.assertEqual(r.returncode, 0, r.out)

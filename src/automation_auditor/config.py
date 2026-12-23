@@ -115,7 +115,8 @@ def _true_or_false(data: dict[str, Any], key: str, where: str) -> bool:
 def builtin_variables(spec_path: Path, run_date: str | None = None) -> dict[str, str]:
     return {
         "JOB_DIR": str(spec_path.resolve().parent),
-        "RUN_DATE": run_date or _dt.date.today().isoformat(),
+        # An exported RUN_DATE is what the job itself will see, so the checks must use the same one.
+        "RUN_DATE": run_date or os.environ.get("RUN_DATE") or _dt.date.today().isoformat(),
         "PYTHON": sys.executable,
         "HOME": str(Path.home()),
         "WORKSPACE": os.getcwd(),

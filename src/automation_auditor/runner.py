@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import math
 import os
 import shlex
 import subprocess
@@ -74,8 +75,9 @@ def run_job(job: Job) -> RunRecord:
     cwd = resolve_cwd(job)
     cwd.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
+    if job.variables.get("RUN_DATE"):
+        env["RUN_DATE"] = job.variables["RUN_DATE"]  # the same date the checks use
     env.update(job.env)
-    env.setdefault("RUN_DATE", job.variables.get("RUN_DATE", ""))
     if isinstance(job.command, str) and not job.shell:
         argv: list[str] | str = shlex.split(job.command)
     else:
@@ -133,15 +135,40 @@ def _report_tail(text: str) -> str:
     return f"[...{dropped} chars trimmed...]\n{text[-STORED_OUTPUT_CHARS:]}" if dropped else text
 
 
-def parse_time(value: str | None) -> float | None:
+def _parse_iso(value: str) -> _dt.datetime:
+    text = str(value).strip()
+    if text[-1:] in {"Z", "z"}:  # Python 3.10 does not accept the Z suffix
+        text = text[:-1] + "+00:00"
+    try:
+        dt = _dt.datetime.fromisoformat(text)
+    except ValueError:
+        raise ValueError(f"not a time: {value!r} (use 2026-11-20T01:30:00 or epoch seconds)") from None
+    return dt.astimezone() if dt.tzinfo is None else dt
+
+
+def parse_time(value: str | float | None) -> float | None:
     """Accept an epoch number or an ISO-8601 timestamp."""
-    if not value:
+    if value is None or value == "":
         return None
     try:
-        return float(value)
-    except ValueError:
-        pass
-    dt = _dt.datetime.fromisoformat(value)
-    if dt.tzinfo is None:
-        dt = dt.astimezone()
-    return dt.timestamp()
+        number = float(value)
+    except (TypeError, ValueError):
+        return _parse_iso(value).timestamp()
+    if isinstance(value, bool) or not math.isfinite(number):
+        raise ValueError(f"not a time: {value!r} (use 2026-11-20T01:30:00 or epoch seconds)")
+    return number
+
+
+def local_date(value: str | float) -> str:
+    """The run's own calendar date, for ${RUN_DATE}.
+
+    A time with an offset, such as 01:30+05:30, already shows the date where the job ran, whatever this machine's
+    zone is. UTC and epoch times don't say where that was, so they are read in this machine's zone.
+    """
+    try:
+        dt = _dt.datetime.fromtimestamp(float(value))
+    except (TypeError, ValueError):
+        dt = _parse_iso(value)
+        if not dt.utcoffset():
+            dt = dt.astimezone()
+    return dt.date().isoformat()

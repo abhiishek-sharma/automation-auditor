@@ -13,7 +13,7 @@ from .config import ConfigError, load_job
 from .doctor import evaluate, save
 from .providers import OllamaProvider, ProviderUnavailable, resolve_settings
 from .report import render_markdown, render_terminal
-from .runner import inspect_run, parse_time, run_job
+from .runner import inspect_run, local_date, parse_time, run_job
 
 CONFIG_ERROR_EXIT = 4
 
@@ -26,6 +26,15 @@ def _vars(pairs: list[str]) -> dict[str, str]:
         k, v = p.split("=", 1)
         out[k] = v
     return out
+
+
+def _check_date(value: str) -> None:
+    try:
+        ok = _dt.date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        ok = False
+    if not ok:
+        raise ConfigError(f"--run-date must be a date like 2026-11-20, got {value!r}")
 
 
 def _common(p: argparse.ArgumentParser) -> None:
@@ -129,10 +138,13 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         rec = json.loads(_read(args.run_record)) if args.cmd == "inspect" and args.run_record else {}
-        started = parse_time(args.started_at or rec.get("started_at")) if args.cmd == "inspect" else None
+        started_text = args.started_at or rec.get("started_at") if args.cmd == "inspect" else None
+        started = parse_time(started_text)
         run_date = args.run_date
-        if run_date is None and started is not None:  # inspecting a past run: ${RUN_DATE} is that run's date
-            run_date = _dt.date.fromtimestamp(started).isoformat()
+        if run_date is not None:
+            _check_date(run_date)
+        elif started is not None:  # inspecting a past run: ${RUN_DATE} is that run's date
+            run_date = local_date(started_text)
         job = load_job(args.job, variables=_vars(args.var), run_date=run_date)
         _warn(job)
         diag = resolve_settings(job.diagnosis, provider=args.provider, model=args.model)
