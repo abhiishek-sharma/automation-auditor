@@ -15,13 +15,20 @@ def _c(text: str, code: str, color: bool) -> str:
     return f"\x1b[{code}m{text}\x1b[0m" if color else text
 
 
+def _seconds(value: float | None) -> str:
+    return "-" if value is None else f"{value}s"
+
+
+def _exit(run: dict[str, Any]) -> str:
+    return "-" if run["exit_code"] is None else str(run["exit_code"])
+
+
 def render_terminal(d: dict[str, Any], color: bool = False) -> str:
     v, job, run = d["verdict"], d["job"], d["run"]
     lines = [
         _c(f"[{v['code']}] {job['name']}: {v['label']}", _COLORS.get(v["code"], "0") + ";1", color),
         f"  reason:   {v['reason']}",
-        f"  schedule: {job['schedule'] or '-'}   exit code: {run['exit_code']}   "
-        f"duration: {run['duration_seconds'] if run['duration_seconds'] is not None else '-'}s",
+        f"  schedule: {job['schedule'] or '-'}   exit code: {_exit(run)}   duration: {_seconds(run['duration_seconds'])}",
     ]
     if job["expected_outcome"]:
         lines.append(f"  expected: {job['expected_outcome']}")
@@ -30,6 +37,8 @@ def render_terminal(d: dict[str, Any], color: bool = False) -> str:
         mark = _STATUS_MARK.get(c["status"], c["status"])
         col = {"pass": "32", "fail": "31", "error": "35"}.get(c["status"], "0")
         lines.append(f"    {_c(mark, col, color)} {c['name']}")
+        if c["status"] == "pass" and c.get("message"):
+            lines.append(f"         note:     {c['message']}")
         if c["status"] != "pass":
             lines.append(f"         expected: {c['expected']}")
             lines.append(f"         actual:   {c['actual']}")
@@ -51,16 +60,21 @@ def render_terminal(d: dict[str, Any], color: bool = False) -> str:
 
 
 def _md_cell(text: Any) -> str:
-    return clean_text(text, 400, keep="head").replace("|", "\\|").replace("\n", " ")
+    text = clean_text(text, 400, keep="head").replace("&", "&amp;").replace("<", "&lt;").replace("`", "&#96;")
+    return text.replace("|", "\\|").replace("\n", " ")
+
+
+def _md_code(text: Any) -> str:
+    return "`" + clean_text(text, 400, keep="head").replace("`", "'").replace("\n", " ") + "`"
 
 
 def render_markdown(d: dict[str, Any]) -> str:
     v, job, run = d["verdict"], d["job"], d["run"]
     out = [f"# {v['code']}: {_md_cell(job['name'])}", "", f"**{v['label']}**: {_md_cell(v['reason'])}", "",
-           f"- Schedule: {_md_cell(job['schedule'] or '-')}", f"- Command: `{_md_cell(job['command'])}`",
+           f"- Schedule: {_md_cell(job['schedule'] or '-')}", f"- Command: {_md_code(job['command'])}",
            f"- Expected outcome: {_md_cell(job['expected_outcome'] or '-')}",
-           f"- Exit code: {run['exit_code']}, timed out: {run['timed_out']}, started: {run['started_at_iso'] or '-'}, "
-           f"duration: {run['duration_seconds']}s", "", "## Checks", "", "| Status | Check | Expected | Actual |",
+           f"- Exit code: {_exit(run)}, timed out: {run['timed_out']}, started: {run['started_at_iso'] or '-'}, "
+           f"duration: {_seconds(run['duration_seconds'])}", "", "## Checks", "", "| Status | Check | Expected | Actual |",
            "|---|---|---|---|"]
     for c in d["checks"]:
         out.append(f"| {c['status'].upper()} | {_md_cell(c['name'])} | {_md_cell(c['expected'])} | {_md_cell(c['actual'])} |")
@@ -72,6 +86,7 @@ def render_markdown(d: dict[str, Any]) -> str:
                 f"- **Next step:** {_md_cell(dg['next_step'])}"]
         if dg.get("fallback_reason"):
             out.append(f"- _Note: {_md_cell(dg['fallback_reason'])}_")
+        out += [f"- **Warning:** {_md_cell(w)}" for w in dg.get("warnings", [])]
     return "\n".join(out) + "\n"
 
 
@@ -117,9 +132,9 @@ def render_html(d: dict[str, Any]) -> str:
              f"<p>{_e(v['reason'])}</p>",
              "<div class='grid2'><div class='card'><h2>Expected outcome</h2>"
              f"<p>{_e(job['expected_outcome'] or '-')}</p></div><div class='card'><h2>Reported by the job</h2><dl>"
-             f"<dt>Exit code</dt><dd>{_e(run['exit_code'])}</dd><dt>Timed out</dt><dd>{_e(run['timed_out'])}</dd>"
+             f"<dt>Exit code</dt><dd>{_e(_exit(run))}</dd><dt>Timed out</dt><dd>{_e(run['timed_out'])}</dd>"
              f"<dt>Started</dt><dd>{_e(run['started_at_iso'] or '-')}</dd>"
-             f"<dt>Duration</dt><dd>{_e(run['duration_seconds'])}s</dd>"
+             f"<dt>Duration</dt><dd>{_e(_seconds(run['duration_seconds']))}</dd>"
              f"<dt>Schedule</dt><dd>{_e(job['schedule'] or '-')}</dd>"
              f"<dt>Command</dt><dd><code>{_e(job['command'])}</code></dd></dl></div></div>"]
 
@@ -147,7 +162,7 @@ def render_html(d: dict[str, Any]) -> str:
     for c in d["checks"]:
         if c["status"] != "pass" and c.get("evidence"):
             parts.append(f"<h2>Evidence: {_e(c['name'])}</h2>"
-                         f"<pre>{_e(json.dumps(c['evidence'], indent=2, default=str))}</pre>")
+                         f"<pre>{_e(json.dumps(c['evidence'], indent=2, ensure_ascii=False, default=str))}</pre>")
     parts.append(f"<h2>stdout (tail)</h2><pre>{_e(run['stdout'][-3000:] or '(empty)')}</pre>")
     parts.append(f"<h2>stderr (tail)</h2><pre>{_e(run['stderr'][-3000:] or '(empty)')}</pre>")
     parts.append(f"<p class='muted'>{_e(d['tool'])} · job spec: {_e(job['spec'])} · Automation Doctor never "

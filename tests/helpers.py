@@ -31,10 +31,10 @@ class TempDirCase(unittest.TestCase):
 
 
 class JsonServer:
-    """Tiny local HTTP server. ``routes`` maps path -> (status, body or callable(request_json) -> body)."""
+    """Tiny local HTTP server. ``routes`` maps path -> (status, body or callable(request_json) -> body[, headers])."""
 
     def __init__(self, routes):
-        self.routes, self.requests = routes, []
+        self.routes, self.requests, self.headers = routes, [], []
 
     def __enter__(self):
         outer = self
@@ -44,13 +44,16 @@ class JsonServer:
                 n = int(self.headers.get("Content-Length") or 0)
                 payload = json.loads(self.rfile.read(n)) if n else None
                 outer.requests.append((self.path, payload))
-                status, body = outer.routes.get(self.path.split("?")[0], (404, {"error": "nf"}))
+                outer.headers.append(dict(self.headers))
+                status, body, *more = outer.routes.get(self.path.split("?")[0], (404, {"error": "nf"}))
                 if callable(body):
                     body = body(payload)
                 raw = body.encode() if isinstance(body, str) else json.dumps(body).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
+                for k, v in (more[0] if more else {}).items():
+                    self.send_header(k, v)
                 self.end_headers()
                 self.wfile.write(raw)
 

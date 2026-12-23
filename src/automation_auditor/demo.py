@@ -102,6 +102,15 @@ def _keyword_hit(diag: dict[str, Any] | None, keywords: list[str]) -> str:
 
 def run_demo(provider: str = "rules", model: str | None = None, out: Path = Path("demo-output"),
              results_file: str | None = None, only: list[str] | None = None) -> int:
+    specs = sorted(demo_jobs_dir().glob("*.json"))
+    if not specs:
+        raise ValueError(f"no demo scenarios in {demo_jobs_dir()}; run the demo from a clone of the repository, "
+                         "installed with pip install -e")
+    if only:
+        unknown = [name for name in only if name not in {s.stem for s in specs}]
+        if unknown:
+            raise ValueError(f"no demo scenario named {unknown[0]!r}; choose from {', '.join(s.stem for s in specs)}")
+        specs = [s for s in specs if s.stem in only]
     out = out.resolve()
     if out.exists():
         if not (out / ".automation-auditor-demo").exists() and any(out.iterdir()):
@@ -112,9 +121,6 @@ def run_demo(provider: str = "rules", model: str | None = None, out: Path = Path
     reports.mkdir()
     (out / ".automation-auditor-demo").write_text("marker: safe to delete\n")
 
-    specs = sorted(demo_jobs_dir().glob("*.json"))
-    if only:
-        specs = [s for s in specs if s.stem in only]
     diag_cfg = resolve_settings(DiagnosisConfig(), provider=provider, model=model)
     if diag_cfg.provider in {"ollama", "auto"}:
         print(f"NOTE: using local model {diag_cfg.model} for diagnosis. Expect ~48 s median per failing scenario on an "

@@ -12,20 +12,29 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b
 # Control characters other than \n and \t (includes \r, NUL, bell, bidi overrides).
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f​-‏‪-‮⁦-⁩]")
 
+_SECRET_NAME = (r"(?i)(password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key"
+                r"|secret[_-]?key|authorization)")
 _REDACTIONS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 [REDACTED]"),
-    (re.compile(r"(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|authorization)"
-                r"(\"?\s*[:=]\s*\"?)[^\s\"',;]+"), r"\1\2[REDACTED]"),
+    # No word boundary in front, so that DB_PASSWORD=, client_secret: and "accessToken": are covered too.
+    (re.compile(_SECRET_NAME + r"""((?:\\?["'])?\s*[:=][ \t]*)(\\?["'])(?!\[REDACTED)[^"'\n]+"""), r"\1\2\3[REDACTED]"),
+    (re.compile(_SECRET_NAME + r"""((?:\\?["'])?\s*[:=][ \t]*)(?!\\?["'])(?:(?:bearer|basic)\s+)?[^\s"',;]+"""),
+     r"\1\2[REDACTED]"),
+    (re.compile(r"(?i)(?<![\w-])(--?[\w-]{0,40}(?:password|passwd|passphrase|secret|token|api-?key))[ \t]+(?!-)[^\s\"']+"),
+     r"\1 [REDACTED]"),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED_AWS_KEY]"),
     (re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"), "[REDACTED_KEY]"),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"), "[REDACTED_GITHUB_TOKEN]"),
     (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}\b"), "[REDACTED_GITHUB_TOKEN]"),
-    (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@"), r"\1[REDACTED]@"),
+    (re.compile(r"(?i)\b([a-z][a-z0-9+.-]{0,20}://)[^/\s:@]+:[^/\s@]+@"), r"\1[REDACTED]@"),
 ]
 
 
 def strip_control(text: str) -> str:
     text = _ANSI_RE.sub("", text)
     text = text.replace("\r\n", "\n").replace("\r", "\n")
+    # File names that are not valid UTF-8 arrive as lone surrogates, which cannot be written to a report.
+    text = text.encode("utf-8", "replace").decode("utf-8")
     return _CTRL_RE.sub("", text)
 
 

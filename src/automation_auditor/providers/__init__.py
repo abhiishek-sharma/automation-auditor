@@ -14,10 +14,16 @@ __all__ = ["Diagnosis", "DiagnosisProvider", "OllamaProvider", "RulesProvider", 
            "InvalidProviderOutput", "parse_model_json", "validate_diagnosis", "diagnose", "resolve_settings"]
 
 
+PROVIDERS = ("auto", "ollama", "rules", "none")
+
+
 def resolve_settings(cfg: DiagnosisConfig, provider: str | None = None, model: str | None = None) -> DiagnosisConfig:
     """Precedence: CLI flag > environment (AD_PROVIDER, AD_OLLAMA_MODEL, AD_OLLAMA_HOST) > job spec > default."""
+    chosen = (provider or os.environ.get("AD_PROVIDER") or cfg.provider).strip().lower()
+    if chosen not in PROVIDERS:
+        raise ValueError(f"AD_PROVIDER must be one of {', '.join(PROVIDERS)}, got {chosen!r}")
     return DiagnosisConfig(
-        provider=provider or os.environ.get("AD_PROVIDER") or cfg.provider,
+        provider=chosen,
         model=model or os.environ.get("AD_OLLAMA_MODEL") or cfg.model,
         host=os.environ.get("AD_OLLAMA_HOST") or cfg.host,
         timeout_seconds=cfg.timeout_seconds,

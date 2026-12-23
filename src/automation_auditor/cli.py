@@ -4,15 +4,19 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import json
+import os
+import re
 import sys
+import traceback
 from pathlib import Path
 
 from . import __version__
-from .config import ConfigError, load_job
+from .config import ConfigError, load_job, load_job_name
 from .doctor import evaluate, save
+from .history import History
 from .providers import OllamaProvider, ProviderUnavailable, resolve_settings
 from .report import render_markdown, render_terminal
-from .runner import inspect_run, parse_time, run_job
+from .runner import inspect_run, local_date, parse_time, run_job
 
 CONFIG_ERROR_EXIT = 4
 
@@ -27,6 +31,15 @@ def _vars(pairs: list[str]) -> dict[str, str]:
     return out
 
 
+def _check_date(value: str) -> None:
+    try:
+        ok = _dt.date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        ok = False
+    if not ok:
+        raise ConfigError(f"--run-date must be a date like 2026-11-20, got {value!r}")
+
+
 def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("job", help="path to the job spec (.json, or .yaml with PyYAML installed)")
     p.add_argument("--var", action="append", default=[], metavar="NAME=VALUE", help="set a ${NAME} variable")
@@ -39,8 +52,15 @@ def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--format", choices=["text", "json", "md"], default="text", help="stdout format")
 
 
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str):
+        """argparse exits with 2, which here means REPORTED_FAILURE."""
+        self.print_usage(sys.stderr)
+        self.exit(CONFIG_ERROR_EXIT, f"{self.prog}: error: {message}\n")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="automation-auditor", description=__doc__)
+    ap = _Parser(prog="automation-auditor", description=__doc__)
     ap.add_argument("--version", action="version", version=f"automation-auditor {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -60,6 +80,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("job")
     p.add_argument("--var", action="append", default=[])
 
+    p = sub.add_parser("reset", help="forget a job's earlier runs, so that 'previous' checks start afresh")
+    p.add_argument("job")
+    p.add_argument("--var", action="append", default=[])
+    p.add_argument("--out", default=".automation-auditor/reports", help="the report folder the job uses")
+
     p = sub.add_parser("demo", help="run the bundled demo scenarios and write reports")
     p.add_argument("--provider", choices=["auto", "ollama", "rules", "none"], default="rules",
                    help="diagnosis provider for the demo (default: rules, so it needs no model)")
@@ -77,23 +102,76 @@ def _read(path: str | None) -> str:
     return Path(path).read_text(encoding="utf-8", errors="replace") if path else ""
 
 
-def _emit(result, args) -> int:
+def _read_record(path: str) -> dict:
+    try:
+        rec = json.loads(_read(path))
+    except json.JSONDecodeError as exc:
+        raise ConfigError(f"{path}: invalid JSON: {exc}") from exc
+    if not isinstance(rec, dict):
+        raise ConfigError(f"{path}: a run record must be an object such as {{\"exit_code\": 0}}")
+    code = rec.get("exit_code")
+    if code is not None and (isinstance(code, bool) or not re.fullmatch(r"-?\d+", str(code))):
+        raise ConfigError(f"{path}: exit_code must be a whole number, got {code!r}")
+    for key in ("stdout", "stderr", "stdout_file", "stderr_file"):
+        if not isinstance(rec.get(key) or "", str):
+            raise ConfigError(f"{path}: {key} must be text")
+    return rec
+
+
+def _warn(job) -> None:
+    for w in job.warnings:
+        print(f"automation-auditor: warning: {w}", file=sys.stderr)
+
+
+def _history(job, args) -> History | None:
+    if not any(c["type"] == "previous" for c in job.checks):
+        return None
+    history = History.load(History.file_for(Path(args.out), job.name, job.source_path))
+    if args.no_save and not history.runs:
+        print("automation-auditor: warning: with --no-save this run is not kept, so the next one has nothing to be "
+              "compared with", file=sys.stderr)
+    return history
+
+
+def _emit(result, args, history: History | None = None) -> int:
     d = result.to_dict()
+    exit_code = result.verdict.exit_code
+    failed = [c for c in result.checks if c.status != "pass"]
+    # Only a good run may become the one to compare with. A run whose only fault is that it was too small is kept
+    # apart: if the same weekday is small again next week, that weekday is simply quiet.
+    low = bool(failed) and result.run.exit_code == 0 and all(c.evidence.get("only_too_low") for c in failed)
+    if history and not args.no_save and (exit_code == 0 or low):
+        try:
+            history.save(result.job.variables.get("RUN_DATE", ""), low=low)
+        except OSError as exc:
+            print(f"automation-auditor: error: could not save {history.path}: {exc}", file=sys.stderr)
+            exit_code = CONFIG_ERROR_EXIT
     if not args.no_save:
-        paths = save(result, Path(args.out))
-        d["report_files"] = {k: str(v) for k, v in paths.items()}
+        try:
+            paths = save(result, Path(args.out))
+            d["report_files"] = {k: str(v) for k, v in paths.items()}
+        except OSError as exc:  # the job has run, so its verdict must still come out
+            print(f"automation-auditor: error: could not write reports to {args.out}: {exc}", file=sys.stderr)
+            exit_code = exit_code or CONFIG_ERROR_EXIT
     if args.format == "json":
-        print(json.dumps(d, indent=2, default=str))
+        text = json.dumps(d, indent=2, default=str)
     elif args.format == "md":
-        print(render_markdown(d))
+        text = render_markdown(d)
     else:
-        print(render_terminal(d, color=sys.stdout.isatty()))
-        if not args.no_save:
-            print(f"  report:   {d['report_files']['html']}")
-    return result.verdict.exit_code
+        text = render_terminal(d, color=sys.stdout.isatty())
+        if "report_files" in d:
+            text += f"\n  report:   {d['report_files']['html']}"
+    try:
+        print(text, flush=True)
+    except BrokenPipeError:  # "... | head -1" stopped reading; the exit code must still be the verdict
+        sys.stdout = open(os.devnull, "w")  # keeps Python from failing again when it closes stdout
+    return exit_code
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):  # a terminal that can't show a character must not cost the verdict
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     args = build_parser().parse_args(argv)
     try:
         if args.cmd == "demo":
@@ -105,21 +183,39 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 OllamaProvider(model=cfg.model, host=cfg.host).check_available()
                 print(f"ollama: available, model {cfg.model} is pulled ({cfg.host})")
-                return 0
+                found = True
             except (ProviderUnavailable, ValueError) as exc:
                 print(f"ollama: unavailable: {exc}\nchecks and rule-based diagnosis still work.")
-                return 1
+                found = False
+            used = cfg.provider if cfg.provider in {"rules", "none"} else "ollama" if found else "rules"
+            print(f"diagnosis provider: {used} (setting: {cfg.provider}; a job spec or --provider can change it)")
+            return 0 if found else 1
         if args.cmd == "validate":
             job = load_job(args.job, variables=_vars(args.var))
+            _warn(job)
             print(f"ok: {job.name}: {len(job.checks)} check(s): " + ", ".join(c["type"] for c in job.checks))
             return 0
 
-        rec = json.loads(_read(args.run_record)) if args.cmd == "inspect" and args.run_record else {}
-        started = parse_time(args.started_at or rec.get("started_at")) if args.cmd == "inspect" else None
+        if args.cmd == "reset":
+            name = load_job_name(args.job, _vars(args.var))
+            path = History.file_for(Path(args.out), name, args.job)
+            if not path.exists():
+                print(f"nothing to reset: {path} does not exist (use the same --out as the job's runs)")
+                return 0
+            path.unlink()
+            print(f"ok: {name}: earlier runs forgotten; the next good run is the new one to compare with")
+            return 0
+
+        rec = _read_record(args.run_record) if args.cmd == "inspect" and args.run_record else {}
+        started_text = args.started_at or rec.get("started_at") if args.cmd == "inspect" else None
+        started = parse_time(started_text)
         run_date = args.run_date
-        if run_date is None and started is not None:  # inspecting a past run: ${RUN_DATE} is that run's date
-            run_date = _dt.date.fromtimestamp(started).isoformat()
+        if run_date is not None:
+            _check_date(run_date)
+        elif started is not None:  # inspecting a past run: ${RUN_DATE} is that run's date
+            run_date = local_date(started_text)
         job = load_job(args.job, variables=_vars(args.var), run_date=run_date)
+        _warn(job)
         diag = resolve_settings(job.diagnosis, provider=args.provider, model=args.model)
         if args.cmd == "run":
             run = run_job(job)
@@ -127,6 +223,9 @@ def main(argv: list[str] | None = None) -> int:
             exit_code = args.exit_code if args.exit_code is not None else rec.get("exit_code")
             if exit_code is None:
                 raise ConfigError("inspect needs --exit-code or a run record with exit_code")
+            finished = parse_time(args.finished_at or rec.get("finished_at"))
+            if started is not None and finished is not None and finished < started:
+                raise ConfigError("the run's finish time is before its start time")
             base = Path(args.run_record).parent if args.run_record else Path.cwd()
             def rec_file(key: str) -> str:
                 return _read(str(base / rec[key])) if rec.get(key) else ""
@@ -135,10 +234,18 @@ def main(argv: list[str] | None = None) -> int:
                 stdout=_read(args.stdout_file) if args.stdout_file else rec.get("stdout", "") or rec_file("stdout_file"),
                 stderr=_read(args.stderr_file) if args.stderr_file else rec.get("stderr", "") or rec_file("stderr_file"),
                 started_at=started,
-                finished_at=parse_time(args.finished_at or rec.get("finished_at")))
-        return _emit(evaluate(job, run, diag), args)
+                finished_at=finished)
+        history = _history(job, args)
+        return _emit(evaluate(job, run, diag, history), args, history)
     except (ConfigError, OSError, json.JSONDecodeError, ValueError) as exc:
         print(f"automation-auditor: error: {exc}", file=sys.stderr)
+        return CONFIG_ERROR_EXIT
+    except KeyboardInterrupt:
+        print("automation-auditor: interrupted", file=sys.stderr)
+        return 130
+    except Exception:  # Python would exit with 1, which here means SILENT_FAILURE
+        traceback.print_exc()
+        print("automation-auditor: error: unexpected problem, no verdict was reached", file=sys.stderr)
         return CONFIG_ERROR_EXIT
 
 

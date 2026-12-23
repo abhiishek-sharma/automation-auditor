@@ -1,6 +1,7 @@
 """Turn a run's reported status plus its outcome checks into a verdict."""
 from __future__ import annotations
 
+import signal
 from dataclasses import dataclass
 
 from .checks import ERROR, FAIL, CheckResult
@@ -38,15 +39,26 @@ class Verdict:
         return EXIT_CODES[self.code]
 
 
+def _signal_note(code: int | None) -> str:
+    """-9 (seen by this tool) and 137 (seen by a shell) both mean that signal 9 killed the job."""
+    number = -code if code and code < 0 else (code or 0) - 128
+    try:
+        name = signal.Signals(number).name
+    except ValueError:
+        return ""
+    return f" (killed by signal {name})" if code and code < 0 else f" (usually: killed by signal {name})"
+
+
 def classify(run: RunRecord, results: list[CheckResult]) -> Verdict:
     failed = [r for r in results if r.status == FAIL]
     errored = [r for r in results if r.status == ERROR]
     if run.launch_error:
         return Verdict(REPORTED_FAILURE, f"command could not start: {run.launch_error}")
     if run.timed_out:
-        return Verdict(REPORTED_FAILURE, "command timed out")
+        limit = f" after {run.timeout_seconds:g} s (timeout_seconds)" if run.timeout_seconds else ""
+        return Verdict(REPORTED_FAILURE, f"command timed out{limit} and was stopped")
     if run.exit_code != 0:
-        return Verdict(REPORTED_FAILURE, f"command exited with code {run.exit_code}")
+        return Verdict(REPORTED_FAILURE, f"command exited with code {run.exit_code}{_signal_note(run.exit_code)}")
     if failed:
         names = ", ".join(r.name for r in failed)
         return Verdict(SILENT_FAILURE, f"exit code 0, but {len(failed)} outcome check(s) failed: {names}")
