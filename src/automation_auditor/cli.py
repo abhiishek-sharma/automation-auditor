@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import json
+import os
 import re
 import sys
 import traceback
@@ -127,13 +128,17 @@ def _emit(result, args) -> int:
             print(f"automation-auditor: error: could not write reports to {args.out}: {exc}", file=sys.stderr)
             exit_code = exit_code or CONFIG_ERROR_EXIT
     if args.format == "json":
-        print(json.dumps(d, indent=2, default=str))
+        text = json.dumps(d, indent=2, default=str)
     elif args.format == "md":
-        print(render_markdown(d))
+        text = render_markdown(d)
     else:
-        print(render_terminal(d, color=sys.stdout.isatty()))
+        text = render_terminal(d, color=sys.stdout.isatty())
         if "report_files" in d:
-            print(f"  report:   {d['report_files']['html']}")
+            text += f"\n  report:   {d['report_files']['html']}"
+    try:
+        print(text, flush=True)
+    except BrokenPipeError:  # "... | head -1" stopped reading; the exit code must still be the verdict
+        sys.stdout = open(os.devnull, "w")  # keeps Python from failing again when it closes stdout
     return exit_code
 
 

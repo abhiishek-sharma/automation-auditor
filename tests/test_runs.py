@@ -322,3 +322,18 @@ class ProviderSettingTests(RunCase):
 
     def test_unknown_provider_setting_is_refused(self):
         self.assertEqual(self.run_job([DONE], "true", env={"AD_PROVIDER": "gpt"}).returncode, 4)
+
+
+class PipeTests(RunCase):
+    def test_reader_that_stops_early_does_not_change_the_exit_code(self):
+        self.spec([DONE], ["echo", "no"])
+        for fmt in ("text", "json", "md"):
+            read, write = os.pipe()
+            os.close(read)  # nobody is reading, as after "| head -1" has finished
+            try:
+                p = subprocess.run([sys.executable, "-m", "automation_auditor", "run", "job.json", "--format", fmt],
+                                   cwd=self.dir, env={**os.environ, "PYTHONPATH": str(ROOT / "src")}, stdout=write,
+                                   stderr=subprocess.PIPE)
+            finally:
+                os.close(write)
+            self.assertEqual((p.returncode, p.stderr), (1, b""))
