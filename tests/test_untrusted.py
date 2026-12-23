@@ -1,5 +1,6 @@
 """Logs and model output are untrusted: sanitising, validation, fallback, and verdict independence."""
 import json
+import time
 import unittest
 
 from automation_auditor.checks import FAIL, CheckResult
@@ -26,6 +27,26 @@ class SanitizeTests(unittest.TestCase):
         out = redact(text)
         for secret in ("hunter2", "abcdefghijklmnop", "xyz123", "AKIAABCDEFGHIJKLMNOP", "user:pw"):
             self.assertNotIn(secret, out)
+
+    def test_common_ways_to_write_a_secret(self):
+        for text, secret in (("DB_PASSWORD=hunter2", "hunter2"), ("AWS_SECRET_ACCESS_KEY=wJal/99", "wJal"),
+                             ('{"access_token": "zz81"}', "zz81"), ("accessToken: q1w2", "q1w2"),
+                             ("Authorization: Basic dXNlcjpwYXNz", "dXNl"), ('password="my long secret"', "long"),
+                             ("mysqldump --password hunter2 -h x", "hunter2"), ("run --db-token abc123", "abc123"),
+                             ("github_pat_11ABCDEFG0aaaaaaaaaaaa_bbbbbbbbb", "bbbb")):
+            with self.subTest(text=text):
+                self.assertNotIn(secret, redact(text))
+
+    def test_ordinary_text_is_kept(self):
+        for text in ("tokens: 512", "max_tokens=5", "token refresh ok", "Basic authentication enabled",
+                     "password:\nnext line", "run --token --verbose"):
+            self.assertEqual(redact(text), text)
+
+    def test_redaction_stays_fast_on_odd_logs(self):
+        t0 = time.monotonic()
+        for text in ("--a-" * 50_000, "token " * 50_000, "token" + " " * 200_000, 'password="' * 30_000):
+            redact(text)
+        self.assertLess(time.monotonic() - t0, 5)
 
     def test_control_chars_and_truncation(self):
         out = clean_text("\x1b[31mred\x1b[0m\x00‮evil" + "x" * 5000, 100)

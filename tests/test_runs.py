@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import unittest
 from pathlib import Path
 
 from helpers import JsonServer, TempDirCase
@@ -189,3 +190,17 @@ class InspectTests(RunCase):
                      {"exit_code": 0, "started_at": 1795000000, "finished_at": 1795000004.5}):
             with self.subTest(good=good):
                 self.assertEqual(self.inspect({"stdout": "done", **good}), 0)
+
+
+class ReportTests(RunCase):
+    def test_secret_from_a_variable_is_not_reported(self):
+        self.run_job([{**DONE, "contains": "password=${PW}"}], ["echo", "postgres://u:${PW}@h/db"], env={"PW": "s3cr3tpw"})
+        for ext in ("json", "md", "html"):
+            self.assertNotIn("s3cr3tpw", self.report(ext))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "needs a file system that accepts any bytes in names")
+    def test_hostile_file_name(self):
+        make = "import os; os.mkdir('o'); open(b'o/\\xff\\x1b[31mred', 'w')"
+        r = self.run_job([{"type": "file", "path": "o/want"}], [sys.executable, "-c", make])
+        self.assertEqual(r.returncode, 1, r.err)
+        self.assertNotIn("\x1b", r.out)

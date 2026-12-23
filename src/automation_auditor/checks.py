@@ -586,5 +586,9 @@ def run_checks(checks: list[dict[str, Any]], ctx: CheckContext) -> list[CheckRes
             res = CheckResult(name=check.get("name", "?"), type=check["type"], status=ERROR, expected="",
                               actual=f"check crashed: {type(exc).__name__}: {clean_text(exc, 200)}")
         res.evidence = clean_obj(res.evidence)
+        # These are printed to the terminal and may hold file names, response text or a secret from ${VAR}.
+        res.name = clean_text(res.name, 200, keep="head")
+        res.expected, res.actual, res.message = (clean_text(t, 1000, keep="head")
+                                                 for t in (res.expected, res.actual, res.message))
         results.append(res)
     return results

@@ -13,6 +13,7 @@ from .config import DiagnosisConfig, Job
 from .evidence import build_bundle
 from .providers import Diagnosis, diagnose
 from .runner import RunRecord, resolve_cwd
+from .sanitize import clean_text
 
 
 @dataclass
@@ -26,9 +27,11 @@ class Result:
     def to_dict(self) -> dict[str, Any]:
         return {
             "tool": f"automation-auditor {__version__}",
-            "job": {"name": self.job.name, "schedule": self.job.schedule, "description": self.job.description,
-                    "expected_outcome": self.job.expected_outcome, "command": self.job.command_display,
-                    "spec": self.job.source_path},
+            # ${VAR} may have put a secret into any of these, so they are cleaned like the job's output.
+            "job": {"name": self.job.name, "schedule": clean_text(self.job.schedule, 0),
+                    "description": clean_text(self.job.description, 0),
+                    "expected_outcome": clean_text(self.job.expected_outcome, 0),
+                    "command": clean_text(self.job.command_display, 0), "spec": clean_text(self.job.source_path, 0)},
             "run": self.run.to_dict(),
             "checks": [c.to_dict() for c in self.checks],
             "verdict": {"code": self.verdict.code, "label": self.verdict.label, "reason": self.verdict.reason,

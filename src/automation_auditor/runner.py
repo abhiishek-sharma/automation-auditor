@@ -54,6 +54,7 @@ class RunRecord:
     def to_dict(self) -> dict:
         d = asdict(self)
         d.pop("full_output")
+        d["command"], d["cwd"] = clean_text(self.command, 0), clean_text(self.cwd, 0)
         d["duration_seconds"] = self.duration_seconds
         d["started_at_iso"] = iso(self.started_at)
         d["finished_at_iso"] = iso(self.finished_at)
