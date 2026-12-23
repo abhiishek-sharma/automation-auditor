@@ -286,3 +286,16 @@ class ExplanationTests(RunCase):
         self.assertIn("want-that.csv", text)
         r = self.run_job([{"type": "file", "path": folder}])
         self.assertIn("this is a folder", r.out)
+
+
+class DemoOptionTests(RunCase):
+    def test_demo_that_runs_nothing_is_an_error(self):
+        r = self.cli("demo", "--only", "typo")
+        self.assertEqual(r.returncode, 4, r.out)
+        self.assertIn("04_duplicate_on_retry", r.err)
+        self.assertEqual(self.cli("demo", env={"AD_DEMO_DIR": str(self.dir / "none")}).returncode, 4)
+
+    def test_only_one_scenario(self):
+        r = self.cli("demo", "--only", "04_duplicate_on_retry")
+        self.assertEqual(r.returncode, 0, r.err)
+        self.assertIn("1/1 scenarios", r.out)
