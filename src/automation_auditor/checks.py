@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import datetime as _dt
 import difflib
+import gzip
+import hashlib
 import http.client
 import json
 import math
@@ -20,6 +22,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
@@ -27,6 +30,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from .sanitize import clean_obj, clean_text
 
 if TYPE_CHECKING:  # pragma: no cover
+    from .history import History
     from .runner import RunRecord
 
 PASS, FAIL, ERROR = "pass", "fail", "error"
@@ -55,6 +59,8 @@ class CheckResult:
 class CheckContext:
     cwd: Path
     run: "RunRecord"
+    history: "History | None" = None  # only 'previous' checks use it
+    run_date: str = ""
 
 
 # --------------------------------------------------------------------------- assertions
@@ -577,7 +583,176 @@ class OutputCheck:
         return result
 
 
-CHECK_TYPES: dict[str, Any] = {"file": FileCheck, "sqlite": SqliteCheck, "http": HttpCheck, "output": OutputCheck}
+# --------------------------------------------------------------------------- previous check
+
+class PreviousCheck:
+    """Compare the size of the result with the previous good run: half the data, or the same data again."""
+
+    OPTIONS = {"path", "json_field", "db", "query", "params", "max_drop_percent", "max_rise_percent", "must_change"}
+    DEFAULT_DROP = 30
+
+    @staticmethod
+    def validate(check: dict[str, Any]) -> str | None:
+        if ("path" in check) == ("db" in check):
+            return "set either 'path' (a file) or 'db' and 'query' (a number from SQLite)"
+        if "path" in check:
+            if not isinstance(check["path"], str) or not check["path"]:
+                return "'path' must be a file name"
+            if "query" in check or "params" in check:
+                return "'query' and 'params' need a 'db', not a 'path'"
+            if "json_field" in check and (not isinstance(check["json_field"], str) or not check["json_field"]):
+                return "'json_field' must be a path such as \"items\""
+        else:
+            if "json_field" in check:
+                return "'json_field' needs a 'path', not a 'db'"
+            problem = SqliteCheck.validate({"expect_rows": {"op": "exists"}, **check})
+            if problem:
+                return problem
+        for key, low, high in (("max_drop_percent", 0, 100), ("max_rise_percent", 0, math.inf)):
+            if key in check and not (_is_number(check[key]) and low <= float(check[key]) <= high):
+                return f"'{key}' must be a number" + (" from 0 to 100" if high == 100 else " of 0 or more")
+        if not isinstance(check.get("must_change", False), bool):
+            return f"'must_change' must be true or false (no quotes), got {check['must_change']!r}"
+        return None
+
+    @staticmethod
+    def evaluate(check: dict[str, Any], ctx: CheckContext) -> CheckResult:
+        drop = float(check.get("max_drop_percent", PreviousCheck.DEFAULT_DROP))
+        rise = float(check["max_rise_percent"]) if "max_rise_percent" in check else None
+        must_change = check.get("must_change", False)
+        subject = PreviousCheck._subject(check)
+        expected = [f"{subject} is at most {drop:g}% below the previous good run"]
+        if rise is not None:
+            expected.append(f"at most {rise:g}% above it")
+        if must_change:
+            expected.append("not the same content as on the run date before")
+        result = CheckResult(name=check["name"], type="previous", status=PASS, expected="; ".join(expected), actual="")
+        if ctx.history is None or ctx.history.problem:
+            result.status = ERROR
+            result.actual = ctx.history.problem if ctx.history else "no history is available"
+            result.message = "Start afresh with: automation-auditor reset <job spec>"
+            return result
+        try:
+            value, fingerprint = PreviousCheck._measure(check, ctx, must_change)
+        except _Unmeasurable as exc:
+            result.status, result.actual = exc.status, str(exc)
+            if "path" in check:
+                result.evidence = {"file": Path(check["path"]).name, "exists": "does not exist" not in str(exc)}
+            return result
+        if value == 0 and drop < 100:  # as a mark, zero would let every later run pass
+            result.status, result.actual = FAIL, f"{subject} = 0"
+            result.message = "There is nothing in the result. If that can be right, set max_drop_percent to 100"
+            result.evidence = {"value": 0, "previous": None}
+            return result
+
+        kind = "file" if "path" in check else "db"
+        key = f"{check['name']}|{kind}|{check.get('json_field', '')}"
+        previous = ctx.history.last(key)
+        older = ctx.history.last(key, not_on=ctx.run_date) if must_change else None
+        ctx.history.measured[key] = {"value": value, "fingerprint": fingerprint}
+        result.evidence = {"value": value, "previous": previous and {k: previous[k] for k in ("value", "run_date")}}
+        if previous is None:
+            result.actual = f"{subject} = {_amount(value)}"
+            result.message = "No earlier good run to compare with yet; this one becomes the first if its verdict is OK"
+            return result
+        before = previous["value"]
+        change = 0.0 if value == before else math.inf if before == 0 else (value - before) / abs(before) * 100
+        result.actual = f"{subject} = {_amount(value)}, previous good run ({previous['run_date']}) = {_amount(before)}"
+        if math.isfinite(change) and change:
+            result.actual += f" ({abs(change):.0f}% {'less' if change < 0 else 'more'})"
+        result.evidence["change_percent"] = round(change, 1) if math.isfinite(change) else "from zero"
+        problems = []
+        if change < 0 and -change > drop:
+            problems.append("much less than in the previous good run")
+        if rise is not None and change > rise:
+            problems.append("much more than in the previous good run")
+        if older and older.get("fingerprint") and older["fingerprint"] == fingerprint:
+            result.evidence["same_as"] = older["run_date"]
+            problems.append(f"exactly the same content as on {older['run_date']}")
+        if problems:
+            result.status = FAIL
+            result.message = (" and ".join(problems).capitalize() + ". If this is the new normal, run: "
+                              "automation-auditor reset <job spec>")
+        return result
+
+    @staticmethod
+    def _subject(check: dict[str, Any]) -> str:
+        if "db" in check:
+            return "first value of the query"
+        name = Path(check["path"]).name
+        return f"{check['json_field']} in {name}" if "json_field" in check else f"size of {name} in bytes"
+
+    @staticmethod
+    def _measure(check: dict[str, Any], ctx: CheckContext, want_fingerprint: bool) -> tuple[float, str]:
+        raw = Path(check.get("path") or check["db"]).expanduser()
+        path = raw if raw.is_absolute() else ctx.cwd / raw
+        if not path.is_file():
+            raise _Unmeasurable(FAIL, f"{'file' if 'path' in check else 'database file'} does not exist")
+        if "db" in check:
+            return PreviousCheck._measure_query(path, check, want_fingerprint)
+        if "json_field" not in check:
+            return path.stat().st_size, _file_hash(path) if want_fingerprint else ""
+        if path.stat().st_size > MAX_JSON_BYTES:
+            raise _Unmeasurable(ERROR, f"file too large to read as JSON (limit {MAX_JSON_BYTES} bytes)")
+        try:
+            found = get_field(json.loads(path.read_text(encoding="utf-8", errors="replace")), check["json_field"])
+        except json.JSONDecodeError as exc:
+            raise _Unmeasurable(FAIL, f"file is not valid JSON ({exc.msg} at line {exc.lineno})") from None
+        value = len(found) if isinstance(found, (list, dict)) else found
+        if isinstance(value, str) or not _is_number(value):
+            raise _Unmeasurable(FAIL, f"{check['json_field']} = {show(found)}, which is not a number or a list")
+        text = json.dumps(found, sort_keys=True)
+        return value, hashlib.sha256(text.encode("utf-8", "replace")).hexdigest() if want_fingerprint else ""
+
+    @staticmethod
+    def _measure_query(db: Path, check: dict[str, Any], want_fingerprint: bool) -> tuple[float, str]:
+        digest, first = hashlib.sha256(), None
+        try:
+            conn = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
+            try:
+                conn.execute("PRAGMA query_only = ON")
+                cur = conn.execute(check["query"], check.get("params", []))
+                for i, row in enumerate(cur):
+                    first = row if i == 0 else first
+                    if not want_fingerprint:
+                        break
+                    digest.update(repr(row).encode("utf-8", "replace"))
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:
+            raise _Unmeasurable(ERROR, f"query failed: {exc}") from None
+        value = first[0] if first else None
+        if isinstance(value, str) or not _is_number(value):
+            raise _Unmeasurable(FAIL, f"first value = {show(value)}, which is not a number")
+        return value, digest.hexdigest() if want_fingerprint else ""
+
+
+def _amount(value: float) -> str:
+    return f"{value:,.0f}" if float(value).is_integer() else f"{value:,.2f}"
+
+
+class _Unmeasurable(Exception):
+    def __init__(self, status: str, text: str):
+        super().__init__(text)
+        self.status = status
+
+
+def _file_hash(path: Path) -> str:
+    """Hash the content; for .gz the unpacked content, because gzip stores the time of packing."""
+    for opener in ((gzip.open, open) if path.suffix == ".gz" else (open,)):
+        digest = hashlib.sha256()
+        try:
+            with opener(path, "rb") as fh:
+                while chunk := fh.read(1_000_000):
+                    digest.update(chunk)
+            return digest.hexdigest()
+        except (gzip.BadGzipFile, EOFError, zlib.error):
+            continue
+    return ""
+
+
+CHECK_TYPES: dict[str, Any] = {"file": FileCheck, "sqlite": SqliteCheck, "http": HttpCheck, "output": OutputCheck,
+                               "previous": PreviousCheck}
 
 
 def run_checks(checks: list[dict[str, Any]], ctx: CheckContext) -> list[CheckResult]:

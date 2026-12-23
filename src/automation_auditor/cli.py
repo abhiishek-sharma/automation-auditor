@@ -11,8 +11,9 @@ import traceback
 from pathlib import Path
 
 from . import __version__
-from .config import ConfigError, load_job
+from .config import ConfigError, load_job, load_job_name
 from .doctor import evaluate, save
+from .history import History
 from .providers import OllamaProvider, ProviderUnavailable, resolve_settings
 from .report import render_markdown, render_terminal
 from .runner import inspect_run, local_date, parse_time, run_job
@@ -79,6 +80,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("job")
     p.add_argument("--var", action="append", default=[])
 
+    p = sub.add_parser("reset", help="forget a job's earlier runs, so that 'previous' checks start afresh")
+    p.add_argument("job")
+    p.add_argument("--var", action="append", default=[])
+    p.add_argument("--out", default=".automation-auditor/reports", help="the report folder the job uses")
+
     p = sub.add_parser("demo", help="run the bundled demo scenarios and write reports")
     p.add_argument("--provider", choices=["auto", "ollama", "rules", "none"], default="rules",
                    help="diagnosis provider for the demo (default: rules, so it needs no model)")
@@ -117,9 +123,25 @@ def _warn(job) -> None:
         print(f"automation-auditor: warning: {w}", file=sys.stderr)
 
 
-def _emit(result, args) -> int:
+def _history(job, args) -> History | None:
+    if not any(c["type"] == "previous" for c in job.checks):
+        return None
+    history = History.load(History.file_for(Path(args.out), job.name, job.source_path))
+    if args.no_save and not history.runs:
+        print("automation-auditor: warning: with --no-save this run is not kept, so the next one has nothing to be "
+              "compared with", file=sys.stderr)
+    return history
+
+
+def _emit(result, args, history: History | None = None) -> int:
     d = result.to_dict()
     exit_code = result.verdict.exit_code
+    if history and not args.no_save and exit_code == 0:  # only a good run may become the one to compare with
+        try:
+            history.save(result.job.variables.get("RUN_DATE", ""))
+        except OSError as exc:
+            print(f"automation-auditor: error: could not save {history.path}: {exc}", file=sys.stderr)
+            exit_code = CONFIG_ERROR_EXIT
     if not args.no_save:
         try:
             paths = save(result, Path(args.out))
@@ -170,6 +192,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ok: {job.name}: {len(job.checks)} check(s): " + ", ".join(c["type"] for c in job.checks))
             return 0
 
+        if args.cmd == "reset":
+            name = load_job_name(args.job, _vars(args.var))
+            path = History.file_for(Path(args.out), name, args.job)
+            if not path.exists():
+                print(f"nothing to reset: {path} does not exist (use the same --out as the job's runs)")
+                return 0
+            path.unlink()
+            print(f"ok: {name}: earlier runs forgotten; the next good run is the new one to compare with")
+            return 0
+
         rec = _read_record(args.run_record) if args.cmd == "inspect" and args.run_record else {}
         started_text = args.started_at or rec.get("started_at") if args.cmd == "inspect" else None
         started = parse_time(started_text)
@@ -199,7 +231,8 @@ def main(argv: list[str] | None = None) -> int:
                 stderr=_read(args.stderr_file) if args.stderr_file else rec.get("stderr", "") or rec_file("stderr_file"),
                 started_at=started,
                 finished_at=finished)
-        return _emit(evaluate(job, run, diag), args)
+        history = _history(job, args)
+        return _emit(evaluate(job, run, diag, history), args, history)
     except (ConfigError, OSError, json.JSONDecodeError, ValueError) as exc:
         print(f"automation-auditor: error: {exc}", file=sys.stderr)
         return CONFIG_ERROR_EXIT

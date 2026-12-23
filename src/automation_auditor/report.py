@@ -37,6 +37,8 @@ def render_terminal(d: dict[str, Any], color: bool = False) -> str:
         mark = _STATUS_MARK.get(c["status"], c["status"])
         col = {"pass": "32", "fail": "31", "error": "35"}.get(c["status"], "0")
         lines.append(f"    {_c(mark, col, color)} {c['name']}")
+        if c["status"] == "pass" and c.get("message"):
+            lines.append(f"         note:     {c['message']}")
         if c["status"] != "pass":
             lines.append(f"         expected: {c['expected']}")
             lines.append(f"         actual:   {c['actual']}")

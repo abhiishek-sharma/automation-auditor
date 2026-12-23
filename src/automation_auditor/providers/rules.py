@@ -71,7 +71,7 @@ class RulesProvider:
 
         for c in checks:
             ev = c.get("evidence", {}) or {}
-            if c["type"] == "file" and ev.get("exists") is False:
+            if c["type"] in {"file", "previous"} and ev.get("exists") is False:
                 # A log written next to the output is not "the output under another name".
                 written = [f for f in ev.get("nearby_files", []) if isinstance(f, dict) and f.get("modified_during_run")
                            and f.get("name_similarity", 0) >= 0.6]
@@ -100,8 +100,17 @@ class RulesProvider:
                                "Write output atomically (temp file then rename) and fail if nothing was produced.",
                                "Check the job's logs for an early-exit branch.", "medium",
                                "The file's modified time comes before the run start.")
-            if c["type"] == "file" and c["status"] == "fail" and ev.get("exists"):
+            if c["type"] in {"file", "previous"} and c["status"] == "fail" and ev.get("exists"):
                 return self._file_content(c, ev)
+            if c["type"] == "previous" and c["status"] == "fail" and ev.get("value") == 0:
+                return self._d(
+                    f"The job exited 0 but there is nothing in its result ({c['actual']}).",
+                    "The job's source was empty or could not be read, or the job skipped its work.",
+                    "Count the records before writing the output, and exit non-zero when there are none.",
+                    "Check the job's source (file, database or API) for this run.", "medium",
+                    "The result is certainly empty; why is not visible from here.")
+            if c["type"] == "previous" and c["status"] == "fail" and ev.get("previous"):
+                return self._previous(c, ev)
             if c["type"] == "sqlite" and c["status"] == "fail":
                 return self._sqlite(c, ev, logs)
             if c["type"] == "http" and ev.get("status") != ev.get("expected_status"):
@@ -145,6 +154,29 @@ class RulesProvider:
                            "No known pattern matched.", "Inspect the evidence below.",
                            "Compare expected with actual output.", "high", "No heuristic matched.")
         return self._d("No problem found.", "n/a", "n/a", "n/a", "low", "All checks passed.")
+
+    def _previous(self, c: dict[str, Any], ev: dict[str, Any]) -> Diagnosis:
+        change = ev.get("change_percent")
+        if ev.get("same_as"):
+            return self._d(
+                f"The job exited 0 but its result is exactly the same as on {ev['same_as']} ({c['actual']}).",
+                "The source was not updated, so the job worked on an earlier day's data again.",
+                "Check the date or age of the source data before using it, and exit non-zero when it is old.",
+                "Check when the source was last updated. If nothing really changed, leave out must_change.", "medium",
+                "The content is certainly the same; it can still be right if nothing changed.")
+        if isinstance(change, (int, float)) and change < 0:
+            return self._d(
+                f"The job exited 0 but its result is {abs(change):.0f}% smaller than in the previous good run ({c['actual']}).",
+                "The source delivered only part of its data, or the job stopped part-way.",
+                "Compare the number of records read with the number the source says it has, and exit non-zero on a gap.",
+                "Compare the source's record count with the previous run's.", "medium",
+                "The drop is certain; it can still be right if there was less to do.")
+        return self._d(
+            f"The job exited 0 but its result is much larger than in the previous good run ({c['actual']}).",
+            "The job ran twice, or the source delivered records more than once.",
+            "Make the write idempotent: use a unique key, or replace the day's records instead of adding to them.",
+            "Look for duplicate records and for a second run at the same time.", "medium",
+            "The rise is certain; it can still be right if there was more to do.")
 
     def _file_content(self, c: dict[str, Any], ev: dict[str, Any]) -> Diagnosis:
         name, actual = ev.get("file") or "the file", c["actual"]

@@ -366,3 +366,99 @@ class PipeTests(RunCase):
             finally:
                 os.close(write)
             self.assertEqual((p.returncode, p.stderr), (1, b""))
+
+
+class PreviousRunTests(RunCase):
+    def day(self, n, date, rows=None, *args, **check):
+        """One run of a job that writes ``rows`` lines, on the given run date."""
+        spec = [{"type": "previous", "name": "usual size", "path": "out.txt", **check}]
+        r = self.run_job(spec, sh(f"seq 1 {n} > out.txt" if rows is None else rows), "--run-date", date, *args)
+        return r.returncode, r.out
+
+    def test_first_run_sets_the_mark_and_a_big_drop_fails(self):
+        code, text = self.day(1000, "2026-12-01")
+        self.assertEqual(code, 0, text)
+        self.assertIn("No earlier good run", text)
+        self.assertEqual(self.day(900, "2026-12-02")[0], 0)
+        code, text = self.day(450, "2026-12-03")
+        self.assertEqual(code, 1, text)
+        self.assertIn("% less", text)
+        self.assertIn("only part of its data", text)
+
+    def test_bad_run_does_not_become_the_new_normal(self):
+        self.day(1000, "2026-12-01")
+        for date in ("2026-12-02", "2026-12-03"):
+            self.assertEqual(self.day(450, date)[0], 1)
+        self.assertEqual(self.day(1000, "2026-12-04")[0], 0)
+
+    def test_reset_accepts_a_new_normal(self):
+        self.day(1000, "2026-12-01")
+        self.assertEqual(self.day(100, "2026-12-02")[0], 1)
+        self.assertEqual(self.cli("reset", "job.json").returncode, 0)
+        self.assertEqual(self.day(100, "2026-12-03")[0], 0)
+        self.assertIn("nothing to reset", self.cli("reset", "job.json", "--out", "elsewhere").out)
+
+    def test_same_content_on_another_day(self):
+        self.assertEqual(self.day(50, "2026-12-01", must_change=True)[0], 0)
+        self.assertEqual(self.day(50, "2026-12-01", must_change=True)[0], 0)  # the same day run again
+        code, text = self.day(50, "2026-12-02", must_change=True)
+        self.assertEqual(code, 1, text)
+        self.assertIn("same content as on 2026-12-01", text)
+        self.assertEqual(self.day(50, "2026-12-02")[0], 0)  # not asked for: no alarm
+
+    def test_repacked_gzip_with_the_same_content_counts_as_the_same(self):
+        pack = "seq 1 50 > a; gzip -c a > out.gz; touch -d 2020-01-01 a"
+        for date, code in (("2026-12-01", 0), ("2026-12-02", 1)):
+            self.assertEqual(self.day(0, date, pack, path="out.gz", must_change=True)[0], code)
+
+    def test_empty_result_never_becomes_the_mark(self):
+        code, text = self.day(0, "2026-12-01", ": > out.txt")
+        self.assertEqual(code, 1, text)
+        self.assertIn("nothing in its result", text)
+        self.assertEqual(self.day(0, "2026-12-01", ": > out.txt", max_drop_percent=100)[0], 0)
+
+    def test_unreadable_result_is_explained(self):
+        for script, words in (("echo '<html>' > out.txt", "content is not as expected"), ("true", "was not written")):
+            (self.dir / "out.txt").unlink(missing_ok=True)
+            code, text = self.day(0, "2026-12-01", script, json_field="items")
+            self.assertEqual(code, 1, text)
+            self.assertIn(words, text)
+
+    def test_rise_is_checked_only_when_asked_for(self):
+        self.day(100, "2026-12-01")
+        self.assertEqual(self.day(300, "2026-12-02", max_rise_percent=50)[0], 1)
+        self.assertEqual(self.day(300, "2026-12-02")[0], 0)
+
+    def test_json_field_and_database_number(self):
+        spec = [{"type": "previous", "path": "o.json", "json_field": "items"},
+                {"type": "previous", "db": "o.db", "query": "SELECT COUNT(*) FROM o"}]
+        make = ("import json,sqlite3,sys; n=int(sys.argv[1]); json.dump({'items': list(range(n))}, open('o.json','w')); "
+                "c=sqlite3.connect('o.db'); c.execute('DROP TABLE IF EXISTS o'); c.execute('CREATE TABLE o(i)'); "
+                "c.executemany('INSERT INTO o VALUES (?)', [(i,) for i in range(n)]); c.commit()")
+        for n, code in ((40, 0), (35, 0), (20, 1)):
+            r = self.run_job(spec, [sys.executable, "-c", make, str(n)])
+            self.assertEqual(r.returncode, code, r.out)
+        self.assertIn("2 outcome check(s) failed", r.out)
+        r = self.run_job([{**spec[0], "json_field": "nope"}], [sys.executable, "-c", make, "40"])
+        self.assertEqual(r.returncode, 1, r.out)
+
+    def test_missing_file_broken_history_and_unsaved_runs(self):
+        self.assertEqual(self.day(0, "2026-12-01", "true")[0], 1)
+        r = self.run_job([{"type": "previous", "path": "out.txt"}], sh("seq 1 9 > out.txt"), "--no-save")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("--no-save", r.err)
+        self.day(50, "2026-12-01")
+        next((self.dir / ".automation-auditor/reports/history").glob("*.json")).write_text("{")
+        code, text = self.day(50, "2026-12-02")
+        self.assertEqual(code, 3, text)  # can't tell, so not OK
+        self.assertEqual(self.cli("reset", "job.json").returncode, 0)
+        self.assertEqual(self.day(50, "2026-12-02")[0], 0)
+
+    def test_mistakes_in_the_check_are_rejected(self):
+        for bad in ({}, {"path": "a", "db": "b", "query": "SELECT 1"}, {"db": "b"}, {"path": "a", "query": "SELECT 1"},
+                    {"path": "a", "max_drop_percent": 120}, {"path": "a", "max_drop_percent": "a lot"},
+                    {"path": "a", "max_rise_percent": -1}, {"path": "a", "must_change": "yes"},
+                    {"db": "b", "query": "SELECT 1", "json_field": "x"}, {"db": "b", "query": "DELETE FROM x"}):
+            with self.subTest(bad=bad):
+                self.spec([{"type": "previous", **bad}])
+                self.assertEqual(self.cli("validate", "job.json").returncode, 4)

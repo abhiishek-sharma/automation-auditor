@@ -24,7 +24,7 @@ Local, offline, Python standard library only.
 [![CI](https://github.com/abhiishek-sharma/automation-auditor/actions/workflows/ci.yml/badge.svg)](https://github.com/abhiishek-sharma/automation-auditor/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%20in%20CI-3776ab?logo=python&logoColor=white)
 ![Dependencies](https://img.shields.io/badge/dependencies-standard%20library%20only-2ea44f)
-![Tests](https://img.shields.io/badge/tests-98%20passing-2ea44f)
+![Tests](https://img.shields.io/badge/tests-109%20passing-2ea44f)
 ![LLM](https://img.shields.io/badge/LLM-optional%2C%20local%20(Ollama)-6d5efc)
 [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
@@ -54,7 +54,7 @@ Local, offline, Python standard library only.
 ```bash
 git clone https://github.com/abhiishek-sharma/automation-auditor.git && cd automation-auditor
 make setup        # uv venv --python 3.12 .venv && uv pip install -e '.[dev]'
-make test         # 98 tests; no model needed
+make test         # 109 tests; no model needed
 make demo         # runs the 10 demo scenarios, writes demo-output/index.html
 open demo-output/index.html
 ```
@@ -80,7 +80,7 @@ make demo-llm                                # slow: expect ~48 s median per fai
 
 ## What you get
 
-- **Outcome checks, not exit codes.** Four check types (file, SQLite, HTTP, job output) state what "done" means for
+- **Outcome checks, not exit codes.** Five check types (file, SQLite, HTTP, job output, previous run) state what "done" means for
   a job: the file exists and was written *during this run*, the table has no duplicate keys, the API body has data.
 - **A deterministic verdict.** `OK`, `SILENT_FAILURE`, `REPORTED_FAILURE` or `UNVERIFIED`, and the process exit code
   matches it, so anything that already watches cron exit codes now alerts on silent failures too.
@@ -99,7 +99,7 @@ make demo-llm                                # slow: expect ~48 s median per fai
 flowchart TD
     S["Job spec<br/>(JSON or YAML)"] --> R["Run the command<br/>or inspect a finished run"]
     R --> RR["Run record<br/>exit code, stdout/stderr, start/end time"]
-    RR --> C["Outcome checks<br/>file · sqlite · http · output"]
+    RR --> C["Outcome checks<br/>file · sqlite · http · output · previous"]
     C --> V{"Verdict<br/>(deterministic)"}
     V -->|OK| Done["Exit 0, no alert"]
     V -->|not OK| E["Evidence bundle<br/>trimmed, secrets redacted,<br/>control characters stripped"]
@@ -123,10 +123,27 @@ Exit code 4 means a usage or config error.
 | `file` | A file exists, was written **during this run** (`fresh`), and has a JSON field or text | `path`, `fresh`, `json_field` + `op`/`value`, `contains` |
 | `sqlite` | A read-only query returns the expected row count or value (e.g. no duplicate keys) | `db`, `query`, `params`, `expect_rows` / `expect_scalar`, `evidence_query` |
 | `http` | A GET returns the expected status **and** the body has the required data | `url`, `expect_status`, `json_field` + `op`/`value`, `contains`, `headers` |
+| `previous` | The result is about as big as in the **previous good run**, and not the same data again | `path` (+ `json_field`) or `db` + `query`, `max_drop_percent`, `max_rise_percent`, `must_change` |
 | `output` | The job's own stdout/stderr contains (or doesn't contain) a marker, e.g. no `Traceback` | `stream`, `contains` / `not_contains` / `matches` |
 
 `op` is one of `exists, equals, not_equals, non_empty, empty, gt, gte, lt, lte, contains, matches`. `json_field`
 takes a dotted path such as `items.0.order_id`.
+
+A job that got only half of its data, or yesterday's data again, still writes a new file that looks right. A `previous`
+check notices that, because it remembers what the last good run produced:
+
+```json
+{"type": "previous", "name": "about as much as last time", "path": "backups/notes-${RUN_DATE}.sql",
+ "max_drop_percent": 30, "must_change": true}
+```
+
+- It measures the file's size, a number or list in a JSON file (`json_field`), or the first value of a SQLite `query`.
+- `max_drop_percent` is 30 unless you set it; raise it for a job with quiet days, such as weekends. `max_rise_percent` is off unless you set it.
+- `must_change` fails when the content is exactly the same as on the `RUN_DATE` before. Output that contains the date
+  always differs, so point it at the data itself, for example with `json_field`.
+- The first run has nothing to compare with and passes, unless its result is empty. Only runs with the verdict `OK` are remembered, in
+  `history/` inside the `--out` folder: sizes and hashes, no content.
+- If a smaller result is the new normal, `automation-auditor reset <spec>` makes the next good run the new mark.
 
 <details>
 <summary><b>Code layout</b></summary>
@@ -135,7 +152,8 @@ takes a dotted path such as `items.0.order_id`.
 |---|---|
 | [config.py](src/automation_auditor/config.py) | Load and validate job specs; `${VAR}` substitution (`RUN_DATE`, `JOB_DIR`, `WORKSPACE`, `PYTHON`, env, `--var`) |
 | [runner.py](src/automation_auditor/runner.py) | Run the command with a timeout, or build a record of a finished run (`inspect`) |
-| [checks.py](src/automation_auditor/checks.py) | The four check types; read-only (SQLite opened `mode=ro` + `query_only`, HTTP GET only) |
+| [checks.py](src/automation_auditor/checks.py) | The five check types; read-only (SQLite opened `mode=ro` + `query_only`, HTTP GET only) |
+| [history.py](src/automation_auditor/history.py) | What earlier good runs measured, for `previous` checks |
 | [classify.py](src/automation_auditor/classify.py) | Pure function: run record + check results → verdict |
 | [evidence.py](src/automation_auditor/evidence.py), [sanitize.py](src/automation_auditor/sanitize.py) | Minimal, bounded, redacted bundle for the diagnosis provider |
 | [providers/](src/automation_auditor/providers/) | `DiagnosisProvider` interface; `RulesProvider`; `OllamaProvider`; output validation |

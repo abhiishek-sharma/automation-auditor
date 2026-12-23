@@ -11,6 +11,7 @@ from .checks import CheckContext, CheckResult, run_checks
 from .classify import Verdict, classify
 from .config import DiagnosisConfig, Job
 from .evidence import build_bundle
+from .history import History
 from .providers import Diagnosis, diagnose
 from .runner import RunRecord, resolve_cwd
 from .sanitize import clean_text
@@ -40,8 +41,9 @@ class Result:
         }
 
 
-def evaluate(job: Job, run: RunRecord, diag_cfg: DiagnosisConfig) -> Result:
-    results = run_checks(job.checks, CheckContext(cwd=resolve_cwd(job), run=run))
+def evaluate(job: Job, run: RunRecord, diag_cfg: DiagnosisConfig, history: History | None = None) -> Result:
+    results = run_checks(job.checks, CheckContext(cwd=resolve_cwd(job), run=run, history=history,
+                                                  run_date=job.variables.get("RUN_DATE", "")))
     verdict = classify(run, results)  # deterministic; nothing below can change it
     diagnosis = diagnose(build_bundle(job, run, results, verdict), diag_cfg) if verdict.alert else None
     return Result(job=job, run=run, checks=results, verdict=verdict, diagnosis=diagnosis)

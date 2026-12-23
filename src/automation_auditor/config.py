@@ -153,6 +153,15 @@ def load_job(path: str | os.PathLike[str], *, variables: dict[str, str] | None =
     return job_from_dict(data, source_path=str(spec_path), variables=vars_)
 
 
+def load_job_name(path: str | os.PathLike[str], variables: dict[str, str] | None = None) -> str:
+    """Only the name, so that the variables a run needs don't have to be repeated."""
+    spec_path = Path(path)
+    if not spec_path.is_file():
+        raise ConfigError(f"job spec not found: {spec_path}")
+    return str(substitute(_read_spec(spec_path).get("name"), {**builtin_variables(spec_path), **(variables or {})},
+                          spec_path.name))
+
+
 def job_from_dict(data: dict[str, Any], *, source_path: str = "", variables: dict[str, str] | None = None) -> Job:
     where = source_path or "job"
     name = data.get("name")
