@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .checks import PASS, CheckResult
+from .checks import FAIL, PASS, CheckResult
 from .classify import Verdict
 from .config import Job
 from .runner import RunRecord
@@ -15,6 +15,8 @@ LOG_TAIL_CHARS = 1000
 
 
 def build_bundle(job: Job, run: RunRecord, results: list[CheckResult], verdict: Verdict) -> dict[str, Any]:
+    # Failures first: they decide the verdict, so they are what needs explaining.
+    problems = sorted((r for r in results if r.status != PASS), key=lambda r: r.status != FAIL)
     bundle: dict[str, Any] = {
         "job": {
             "name": job.name,
@@ -36,7 +38,7 @@ def build_bundle(job: Job, run: RunRecord, results: list[CheckResult], verdict: 
         "failed_or_errored_checks": [
             {"name": r.name, "type": r.type, "status": r.status, "expected": r.expected, "actual": r.actual,
              "message": r.message, "evidence": clean_obj(r.evidence, 400)}
-            for r in results if r.status != PASS
+            for r in problems
         ],
         "passed_checks": [r.name for r in results if r.status == PASS],
     }

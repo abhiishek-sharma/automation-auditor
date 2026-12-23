@@ -11,13 +11,15 @@ from typing import Any
 from .base import Diagnosis
 
 _RETRY_RE = re.compile(r"(?i)\bretr(y|ying|ied)\b|attempt\s*\d")
+_DUPLICATE_QUERY_RE = re.compile(r"(?is)\bhaving\b.*>\s*1\b|\bcount\s*\(\s*\*\s*\)\s*-\s*count\s*\(\s*distinct")
+_EMPTY_VALUE_RE = re.compile(r"[:=]\s*(\[\s*\]|\{\s*\}|null|none|false|0|\"\")[\s\]}]*$", re.I)
 _ERRORISH_RE = re.compile(r"(?i)(fatal|traceback|exception|error|cannot|warn(ing)?|timeout|timed out|partial|failed)")
 _EXC_LINE_RE = re.compile(r"^\s*[A-Za-z_][\w.]*(Error|Exception|Timeout)\b:?.*$", re.M)
 
 
 def _first_line_matching(text: str, pattern: re.Pattern[str]) -> str:
     for line in text.splitlines():
-        if pattern.search(line):
+        if pattern.search(line) and not _EMPTY_VALUE_RE.search(line):  # "errors": [] is not an error
             return line.strip()[:200]
     return ""
 
@@ -31,6 +33,22 @@ class RulesProvider:
         checks = bundle.get("failed_or_errored_checks", [])
         verdict = bundle.get("verdict")
 
+        if verdict == "REPORTED_FAILURE" and run.get("launch_error"):
+            return self._d("The job never started, so nothing was done in this run.",
+                           f"The command could not be launched: {run['launch_error']}",
+                           "Correct the command in the job spec: use the program's full path (cron has a short PATH), "
+                           "check that it is executable, and check 'cwd'.",
+                           "Run the same command by hand in the job's folder.", "low",
+                           "The operating system's own error message is the evidence.")
+        if verdict == "REPORTED_FAILURE" and run.get("timed_out"):
+            last = next((ln.strip()[:200] for ln in reversed(logs.splitlines()) if ln.strip()), "")
+            return self._d(f"The job did not finish in time ({bundle.get('verdict_reason')}).",
+                           "The job was slow or stuck" + (f"; its last output was: {last}" if last else
+                                                          ", and it printed nothing before it was stopped") + ".",
+                           "Give the job's own network and database calls a timeout, or raise timeout_seconds in the "
+                           "spec if the job normally takes this long.",
+                           "Check what the job was waiting for after its last output.", "medium",
+                           "The log shows where the job stopped, not why.")
         if verdict == "REPORTED_FAILURE":
             line = (_last_exception(logs) or _first_line_matching(run.get("stderr_tail", ""), _ERRORISH_RE)
                     or _first_line_matching(logs, _ERRORISH_RE) or "no error line found in the log tail")
@@ -44,7 +62,7 @@ class RulesProvider:
             ev = c.get("evidence", {}) or {}
             if c["type"] == "file" and ev.get("exists") is False:
                 written = [f for f in ev.get("nearby_files", []) if isinstance(f, dict) and f.get("modified_during_run")]
-                expected_name = str(ev.get("path", "")).rsplit("/", 1)[-1]
+                expected_name = ev.get("file") or str(ev.get("path", "")).rsplit("/", 1)[-1]
                 if written:
                     best = max(written, key=lambda f: f.get("name_similarity", 0))
                     return self._d(
@@ -69,47 +87,18 @@ class RulesProvider:
                                "Write output atomically (temp file then rename) and fail if nothing was produced.",
                                "Check the job's logs for an early-exit branch.", "medium",
                                "The file's modified time comes before the run start.")
-            if c["type"] == "sqlite":
-                scalar, rows = ev.get("scalar"), ev.get("row_count")
-                dup_hint = bool(_RETRY_RE.search(logs)) or "dup" in c["name"].lower()
-                more_than_expected = (
-                    (isinstance(scalar, (int, float)) and "== " in c["expected"]
-                     and _num_after(c["expected"], "== ") is not None and scalar > _num_after(c["expected"], "== "))
-                    or (isinstance(rows, int) and rows > 0 and "row count == 0" in c["expected"])
-                )
-                if more_than_expected or (dup_hint and c["status"] == "fail" and (rows or 0) > 0):
-                    retry_line = _first_line_matching(logs, _RETRY_RE)
-                    cause = "Non-idempotent write: a retry re-inserted records that had already been committed"
-                    if retry_line:
-                        cause += f" (log: {retry_line!r})"
-                    return self._d(
-                        f"The job exited 0 but the database has more matching rows than expected ({c['actual']}).",
-                        cause + ".",
-                        "Make the write idempotent: add a UNIQUE constraint on the business key and use "
-                        "INSERT ... ON CONFLICT DO NOTHING (or UPSERT), or check-then-insert inside one transaction.",
-                        "Inspect the duplicate rows shown in the evidence, then de-duplicate them manually "
-                        "after review.",
-                        "low" if retry_line else "medium",
-                        "A retry is visible in the logs." if retry_line else "No retry is visible in the logs.")
-                want = _num_after(c["expected"], "== ") or _num_after(c["expected"], ">= ")
-                if c["status"] == "fail" and isinstance(scalar, (int, float)) and want and 0 < scalar < want:
-                    return self._d(
-                        f"The job exited 0 but only {scalar:g} of {want:g} expected records are in the database "
-                        "(partial batch).",
-                        "Some records were dropped without an error: likely a filter, a validation step that skips "
-                        "rows, or a swallowed per-row exception.",
-                        "Count input and written records in the job and exit non-zero (or log each rejected row) "
-                        "when they differ.",
-                        "Diff the source batch against the table to find which records are missing.", "medium",
-                        "The counts show the gap; which rows are missing and why is not in the evidence.")
-                if c["status"] == "fail":
-                    return self._d(f"The job exited 0 but the database does not hold the expected records "
-                                   f"({c['actual']}).",
-                                   "The job's write was skipped, rolled back, or went to another database.",
-                                   "Commit explicitly and make the job fail if its write affected 0 rows.",
-                                   "Check the database path the job uses and its transaction handling.", "medium",
-                                   "Only the row counts were checked.")
-            if c["type"] == "http" and ev.get("status") is not None:
+            if c["type"] == "sqlite" and c["status"] == "fail":
+                return self._sqlite(c, ev, logs)
+            if c["type"] == "http" and ev.get("status") != ev.get("expected_status"):
+                status = ev.get("status")
+                return self._d(
+                    f"The job exited 0 but the endpoint returned HTTP {status} instead of {ev.get('expected_status')}.",
+                    "The service itself is failing." if isinstance(status, int) and status >= 500 else
+                    "The address, the credentials or the published resource is not what the check expects.",
+                    "Make the job verify this response and exit non-zero when the status is wrong.",
+                    "Open the address by hand and check the service's own logs for this run window.", "medium",
+                    "The status is certain; the reason for it is not visible from here.")
+            if c["type"] == "http" and c["status"] == "fail":
                 body = str(ev.get("body_head", ""))
                 hint = _first_line_matching(body.replace(",", "\n"), _ERRORISH_RE)
                 return self._d(
@@ -142,6 +131,50 @@ class RulesProvider:
                            "Compare expected with actual output.", "high", "No heuristic matched.")
         return self._d("No problem found.", "n/a", "n/a", "n/a", "low", "All checks passed.")
 
+    def _sqlite(self, c: dict[str, Any], ev: dict[str, Any], logs: str) -> Diagnosis:
+        expected, actual = c["expected"], c["actual"]
+        diff, count, want = _compare(expected, "row count", ev.get("row_count"))
+        if diff is None:
+            diff, count, want = _compare(expected, "first value", ev.get("scalar"))
+        if diff == "more":
+            retry_line = _first_line_matching(logs, _RETRY_RE)
+            looks_like_duplicates = bool(want or retry_line or "dup" in c["name"].lower()
+                                         or _DUPLICATE_QUERY_RE.search(str(ev.get("query", ""))))
+            if not looks_like_duplicates:  # a query for rows that should not exist, such as "amount IS NULL"
+                return self._d(
+                    f"The job exited 0 but the database has records that this check says should not be there ({actual}).",
+                    "The job wrote, or did not clean up, records that break this rule.",
+                    "Validate records before writing them, and exit non-zero when any are rejected.",
+                    "Look at the rows shown in the evidence and find where they came from.", "medium",
+                    "The rows are visible; how they got there is not.")
+            cause = "Non-idempotent write: a retry re-inserted records that had already been committed"
+            if retry_line:
+                cause += f" (log: {retry_line!r})"
+            return self._d(
+                f"The job exited 0 but the database has more matching rows than expected ({actual}).",
+                cause + ".",
+                "Make the write idempotent: add a UNIQUE constraint on the business key and use "
+                "INSERT ... ON CONFLICT DO NOTHING (or UPSERT), or check-then-insert inside one transaction.",
+                "Inspect the duplicate rows shown in the evidence, then de-duplicate them manually "
+                "after review.",
+                "low" if retry_line else "medium",
+                "A retry is visible in the logs." if retry_line else "No retry is visible in the logs.")
+        if diff == "less" and count > 0:
+            return self._d(
+                f"The job exited 0 but only {count:g} of {want:g} expected records are in the database "
+                "(partial batch).",
+                "Some records were dropped without an error: likely a filter, a validation step that skips "
+                "rows, or a swallowed per-row exception.",
+                "Count input and written records in the job and exit non-zero (or log each rejected row) "
+                "when they differ.",
+                "Diff the source batch against the table to find which records are missing.", "medium",
+                "The counts show the gap; which rows are missing and why is not in the evidence.")
+        return self._d(f"The job exited 0 but the database does not hold the expected records ({actual}).",
+                       "The job's write was skipped, rolled back, or went to another database.",
+                       "Commit explicitly and make the job fail if its write affected 0 rows.",
+                       "Check the database path the job uses and its transaction handling.", "medium",
+                       "Only the row counts were checked.")
+
     def _d(self, diagnosis: str, cause: str, fix: str, step: str, unc: str, why: str) -> Diagnosis:
         return Diagnosis(diagnosis=diagnosis, likely_cause=cause, suggested_fix=fix, next_step=step,
                          uncertainty=unc, uncertainty_reason=why, provider=self.name, model="heuristics-v1",
@@ -153,6 +186,14 @@ def _last_exception(text: str) -> str:
     return found[-1][:200] if found else ""
 
 
-def _num_after(text: str, marker: str) -> float | None:
-    m = re.search(re.escape(marker) + r"(-?\d+(?:\.\d+)?)", text)
-    return float(m.group(1)) if m else None
+def _compare(expected: str, subject: str, actual: Any) -> tuple[str | None, float, float]:
+    """Read "row count <= 500" and say whether ``actual`` is "more" or "less" than that allows."""
+    m = re.search(re.escape(subject) + r" (==|>=|<=|>|<) (-?\d+(?:\.\d+)?)", expected)
+    if not m or isinstance(actual, bool) or not isinstance(actual, (int, float)):
+        return None, 0, 0
+    op, want = m.group(1), float(m.group(2))
+    if op in {"==", "<=", "<"} and (actual > want or (op == "<" and actual == want)):
+        return "more", actual, want
+    if op in {"==", ">=", ">"} and (actual < want or (op == ">" and actual == want)):
+        return "less", actual, want
+    return None, actual, want

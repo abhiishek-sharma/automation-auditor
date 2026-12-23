@@ -215,9 +215,13 @@ class FileCheck:
         elif "contains" in check:
             exp.append(f"text contains {check['contains']!r}")
         result.expected = "; ".join(exp)
-        ev: dict[str, Any] = {"path": str(path)}
+        ev: dict[str, Any] = {"file": path.name, "path": str(path)}  # a long path is cut short, the name isn't
         result.evidence = ev
 
+        if path.is_dir():
+            result.status, result.actual = FAIL, "this is a folder, not a file"
+            result.message = "Point 'path' at a file inside the folder"
+            return result
         if not path.is_file():
             result.status = FAIL
             result.actual = "file does not exist"
@@ -487,7 +491,7 @@ class HttpCheck:
             result.actual = f"request failed: {clean_text(getattr(exc, 'reason', exc), 200)}"
             return result
         text = body.decode("utf-8", errors="replace")
-        result.evidence.update(status=status, content_type=clean_text(ctype, 100),
+        result.evidence.update(status=status, expected_status=expect_status, content_type=clean_text(ctype, 100),
                                latency_ms=round((time.monotonic() - t0) * 1000), body_head=clean_text(text, 1200, keep="head"))
         actual = [f"HTTP {status}"]
         if status != expect_status:
@@ -566,7 +570,7 @@ class OutputCheck:
             result.expected = f"{stream} matches /{check['matches']}/"
             if m:
                 result.evidence["match"] = clean_text(m.group(0), 200)
-        result.actual = "as expected" if ok else "not as expected"
+        result.actual = "as expected" if ok else "text found" if "not_contains" in check else "text not found"
         if not ok:
             result.status = FAIL
             result.evidence["tail"] = clean_text(text, 800)

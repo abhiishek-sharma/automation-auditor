@@ -228,3 +228,61 @@ class ReportTests(RunCase):
         r = self.run_job([{"type": "file", "path": "o/want"}], [sys.executable, "-c", make])
         self.assertEqual(r.returncode, 1, r.err)
         self.assertNotIn("\x1b", r.out)
+
+
+class ExplanationTests(RunCase):
+    def explain(self, checks, command="true", **extra):
+        self.run_job(checks, command, **extra)
+        d = self.report()["diagnosis"]
+        return d["diagnosis"] + " " + d["likely_cause"]
+
+    def db_check(self, values, **check):
+        conn = sqlite3.connect(self.dir / "o.db")
+        conn.execute("DROP TABLE IF EXISTS o")
+        conn.execute("CREATE TABLE o(i)")
+        conn.executemany("INSERT INTO o VALUES (?)", [(v,) for v in values])
+        conn.commit()
+        conn.close()
+        return [{"type": "sqlite", "db": "o.db", **check}]
+
+    def test_rows_that_should_not_exist_are_not_blamed_on_a_retry(self):
+        text = self.explain(self.db_check([None], query="SELECT * FROM o WHERE i IS NULL",
+                                          expect_rows={"op": "equals", "value": 0}))
+        self.assertNotIn("retry", text)
+        self.assertIn("should not be there", text)
+        text = self.explain(self.db_check([1, 1], query="SELECT i, COUNT(*) FROM o GROUP BY i HAVING COUNT(*) > 1",
+                                          expect_rows={"op": "equals", "value": 0}))
+        self.assertIn("re-inserted", text)
+
+    def test_too_few_rows_is_a_partial_batch_even_with_a_retry_in_the_log(self):
+        for check in ({"query": "SELECT COUNT(*) FROM o", "expect_scalar": {"op": "equals", "value": 10}},
+                      {"query": "SELECT * FROM o", "expect_rows": {"op": "gte", "value": 10}}):
+            text = self.explain(self.db_check([1] * 7, **check), ["echo", "attempt 1 ok"])
+            self.assertIn("only 7 of 10", text)
+
+    def test_wrong_http_status(self):
+        with JsonServer({"/x": (500, "oops"), "/y": (200, {"items": [], "errors": [], "warning": None})}) as s:
+            text = self.explain([{"type": "http", "url": s.url + "/x"}])
+            self.assertIn("HTTP 500 instead of 200", text)
+            self.assertNotIn("reported success", text)
+            text = self.explain([{"type": "http", "url": s.url + "/y", "json_field": "items", "op": "non_empty"}])
+            self.assertNotIn("response mentions", text)
+
+    def test_missing_command_and_timeout_are_named(self):
+        self.assertIn("no-such-cmd", self.explain([DONE], ["no-such-cmd"]))
+        text = self.explain([DONE], sh("echo step 3; sleep 9"), timeout_seconds=0.5)
+        self.assertIn("did not finish in time", text)
+        self.assertIn("step 3", text)
+
+    def test_real_failure_is_explained_before_a_check_that_could_not_run(self):
+        text = self.explain([{"type": "http", "url": "http://127.0.0.1:9/"}, {"type": "file", "path": "want.csv"}])
+        self.assertIn("want.csv", text)
+
+    def test_long_folder_path_and_folder_instead_of_file(self):
+        folder = "/".join(["a-long-folder-name-for-this"] * 16)
+        text = self.explain([{"type": "file", "path": folder + "/want-this.csv"}],
+                            sh(f"mkdir -p {folder}; echo > {folder}/want-that.csv"))
+        self.assertIn("did not write want-this.csv", text)
+        self.assertIn("want-that.csv", text)
+        r = self.run_job([{"type": "file", "path": folder}])
+        self.assertIn("this is a folder", r.out)
