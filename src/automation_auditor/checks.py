@@ -28,6 +28,8 @@ if TYPE_CHECKING:  # pragma: no cover
 
 PASS, FAIL, ERROR = "pass", "fail", "error"
 MTIME_TOLERANCE_S = 1.0
+MAX_JSON_BYTES = 50_000_000  # JSON has to be loaded whole; text searches read any size in pieces
+MAX_BODY_BYTES = 20_000_000
 OPS = {"exists", "equals", "not_equals", "non_empty", "empty", "gte", "lte", "gt", "lt", "contains", "matches"}
 
 
@@ -202,16 +204,16 @@ class FileCheck:
                 result.message = "The file was not rewritten by this run"
                 return result
 
-        if st.st_size > 5_000_000:
-            result.status = ERROR
-            result.actual = f"file too large to inspect ({st.st_size} bytes)"
-            return result
-        text = path.read_text(encoding="utf-8", errors="replace")
-        ev["content_head"] = clean_text(text, 800, keep="head")
+        with path.open(encoding="utf-8", errors="replace") as fh:
+            ev["content_head"] = clean_text(fh.read(2000), 800, keep="head")
 
         if field_name is not None:
+            if st.st_size > MAX_JSON_BYTES:
+                result.status = ERROR
+                result.actual = f"file too large to read as JSON ({st.st_size} bytes, limit {MAX_JSON_BYTES})"
+                return result
             try:
-                data = json.loads(text)
+                data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
             except json.JSONDecodeError as exc:
                 result.status = FAIL
                 result.actual = f"file is not valid JSON ({exc.msg} at line {exc.lineno})"
@@ -225,7 +227,7 @@ class FileCheck:
             return result
         if "contains" in check:
             needle = str(check["contains"])
-            found = needle in text
+            found = _file_contains(path, needle)
             result.actual = "text found" if found else "text not found"
             if not found:
                 result.status = FAIL
@@ -233,6 +235,17 @@ class FileCheck:
             return result
         result.actual = f"file exists ({st.st_size} bytes)"
         return result
+
+
+def _file_contains(path: Path, needle: str, chunk_chars: int = 1_000_000) -> bool:
+    """Search a text file of any size without loading it whole."""
+    tail = ""
+    with path.open(encoding="utf-8", errors="replace") as fh:
+        while chunk := fh.read(chunk_chars):
+            if needle in tail + chunk:
+                return True
+            tail = (tail + chunk)[-(len(needle) - 1):] if len(needle) > 1 else ""
+    return False
 
 
 def _nearby(path: Path, started_at: float | None, limit: int = 15) -> list[dict[str, Any]]:
@@ -380,10 +393,10 @@ class HttpCheck:
         t0 = time.monotonic()
         try:
             with urllib.request.urlopen(req, timeout=float(check.get("timeout_seconds", 10))) as resp:
-                status, body = resp.status, resp.read(1_000_000)
+                status, body = resp.status, resp.read(MAX_BODY_BYTES + 1)
                 ctype = resp.headers.get("Content-Type", "")
         except urllib.error.HTTPError as exc:
-            status, body, ctype = exc.code, exc.read(1_000_000), exc.headers.get("Content-Type", "")
+            status, body, ctype = exc.code, exc.read(MAX_BODY_BYTES + 1), exc.headers.get("Content-Type", "")
         except (urllib.error.URLError, OSError, ValueError) as exc:
             result.status = ERROR
             result.actual = f"request failed: {clean_text(getattr(exc, 'reason', exc), 200)}"
@@ -396,6 +409,10 @@ class HttpCheck:
             result.status = FAIL
             result.actual = actual[0]
             result.message = f"Expected HTTP {expect_status}"
+            return result
+        if len(body) > MAX_BODY_BYTES and (field_name is not None or "contains" in check):
+            result.status = ERROR
+            result.actual = f"HTTP {status}, body too large to inspect (over {MAX_BODY_BYTES} bytes)"
             return result
         if field_name is not None:
             try:

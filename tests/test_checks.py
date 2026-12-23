@@ -167,3 +167,23 @@ class ConfigValidationTests(TempDirCase):
                 {"type": "file", "path": "a", "json_field": "x", "op": "equals"}]})  # equals needs value
         with self.assertRaises(ConfigError):
             job_from_dict({"name": "../evil", "command": "true", "checks": [{"type": "file", "path": "a"}]})
+
+
+class LargeInputTests(TempDirCase):
+    def test_large_file_can_be_checked(self):
+        big = self.dir / "b.sql"
+        big.write_text("x" * 6_000_000)
+        self.assertEqual(check({"type": "file", "path": "b.sql", "fresh": True}, self.ctx()).status, PASS)
+        spec = {"type": "file", "path": "b.sql", "contains": "CREATE TABLE"}
+        self.assertEqual(check(spec, self.ctx()).status, FAIL)
+        # Put the text across the boundary between two pieces of the search.
+        big.write_text("x" * 999_995 + "CREATE TABLE" + "x" * 5_000_000)
+        self.assertEqual(check(spec, self.ctx()).status, PASS)
+
+    def test_large_json_file_and_response(self):
+        body = {"pad": "x" * 6_000_000, "total": 3}
+        (self.dir / "b.json").write_text(json.dumps(body))
+        field = {"json_field": "total", "op": "equals", "value": 3}
+        self.assertEqual(check({"type": "file", "path": "b.json", **field}, self.ctx()).status, PASS)
+        with JsonServer({"/api": (200, body)}) as s:
+            self.assertEqual(check({"type": "http", "url": s.url + "/api", **field}, self.ctx()).status, PASS)
