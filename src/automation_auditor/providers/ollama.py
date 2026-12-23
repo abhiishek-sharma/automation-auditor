@@ -34,6 +34,8 @@ class OllamaProvider:
 
     def __init__(self, model: str = "qwen2.5-coder:7b", host: str = "http://127.0.0.1:11434", timeout: float = 180.0,
                  allow_remote: bool = False, num_ctx: int = 4096):
+        if "://" not in host:  # Ollama's own settings write the address as 127.0.0.1:11434
+            host = "http://" + host
         parsed = urllib.parse.urlparse(host)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise ValueError(f"invalid Ollama host {host!r}")
@@ -51,6 +53,8 @@ class OllamaProvider:
                 body = resp.read(2_000_000)
         except urllib.error.HTTPError as exc:
             detail = exc.read(500).decode("utf-8", "replace")
+            if exc.code == 404 and path == "/api/tags":
+                raise ProviderUnavailable(f"{self.host} answers, but it is not Ollama") from None
             if exc.code == 404:
                 raise ProviderUnavailable(f"model {self.model!r} not found in Ollama (run: ollama pull {self.model})")
             raise ProviderUnavailable(f"Ollama HTTP {exc.code}: {detail[:200]}") from None
@@ -63,7 +67,10 @@ class OllamaProvider:
 
     def check_available(self) -> None:
         tags = self._request("/api/tags", None, timeout=3)
-        names = {m.get("name", "") for m in tags.get("models", []) if isinstance(m, dict)}
+        models = tags.get("models") if isinstance(tags, dict) else None
+        if not isinstance(models, list):
+            raise ProviderUnavailable(f"{self.host} answers, but it is not Ollama")
+        names = {m.get("name", "") for m in models if isinstance(m, dict)}
         wanted = self.model if ":" in self.model else self.model + ":latest"
         if wanted not in names:
             raise ProviderUnavailable(f"model {self.model!r} is not pulled (run: ollama pull {self.model})")

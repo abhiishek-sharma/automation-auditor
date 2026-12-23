@@ -152,10 +152,13 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 OllamaProvider(model=cfg.model, host=cfg.host).check_available()
                 print(f"ollama: available, model {cfg.model} is pulled ({cfg.host})")
-                return 0
+                found = True
             except (ProviderUnavailable, ValueError) as exc:
                 print(f"ollama: unavailable: {exc}\nchecks and rule-based diagnosis still work.")
-                return 1
+                found = False
+            used = cfg.provider if cfg.provider in {"rules", "none"} else "ollama" if found else "rules"
+            print(f"diagnosis provider: {used} (setting: {cfg.provider}; a job spec or --provider can change it)")
+            return 0 if found else 1
         if args.cmd == "validate":
             job = load_job(args.job, variables=_vars(args.var))
             _warn(job)

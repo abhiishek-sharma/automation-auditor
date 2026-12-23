@@ -299,3 +299,26 @@ class DemoOptionTests(RunCase):
         r = self.cli("demo", "--only", "04_duplicate_on_retry")
         self.assertEqual(r.returncode, 0, r.err)
         self.assertIn("1/1 scenarios", r.out)
+
+
+class ProviderSettingTests(RunCase):
+    def test_status_shows_which_provider_will_be_used(self):
+        with JsonServer({"/api/tags": (200, {"models": [{"name": "m:1"}]})}) as s:
+            for setting, used in (("auto", "ollama"), ("rules", "rules"), ("none", "none")):
+                r = self.cli("status", "--model", "m:1",
+                             env={"AD_PROVIDER": setting, "AD_OLLAMA_HOST": s.url.removeprefix("http://")})
+                self.assertEqual(r.returncode, 0, r.out)
+                self.assertIn(f"diagnosis provider: {used} ", r.out)
+        r = self.cli("status", env={"AD_PROVIDER": "auto", "AD_OLLAMA_HOST": "127.0.0.1:9"})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("diagnosis provider: rules ", r.out)
+
+    def test_another_service_on_the_port(self):
+        for routes in ({}, {"/api/tags": (200, [1])}, {"/api/tags": (200, {"models": None})}):
+            with JsonServer(routes) as s:
+                r = self.cli("status", env={"AD_OLLAMA_HOST": s.url})
+            self.assertEqual(r.returncode, 1, r.err)
+            self.assertIn("not Ollama", r.out)
+
+    def test_unknown_provider_setting_is_refused(self):
+        self.assertEqual(self.run_job([DONE], "true", env={"AD_PROVIDER": "gpt"}).returncode, 4)
