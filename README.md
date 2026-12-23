@@ -24,7 +24,7 @@ Local, offline, Python standard library only.
 [![CI](https://github.com/abhiishek-sharma/automation-auditor/actions/workflows/ci.yml/badge.svg)](https://github.com/abhiishek-sharma/automation-auditor/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%20in%20CI-3776ab?logo=python&logoColor=white)
 ![Dependencies](https://img.shields.io/badge/dependencies-standard%20library%20only-2ea44f)
-![Tests](https://img.shields.io/badge/tests-94%20passing-2ea44f)
+![Tests](https://img.shields.io/badge/tests-98%20passing-2ea44f)
 ![LLM](https://img.shields.io/badge/LLM-optional%2C%20local%20(Ollama)-6d5efc)
 [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
@@ -54,7 +54,7 @@ Local, offline, Python standard library only.
 ```bash
 git clone https://github.com/abhiishek-sharma/automation-auditor.git && cd automation-auditor
 make setup        # uv venv --python 3.12 .venv && uv pip install -e '.[dev]'
-make test         # 94 tests; no model needed
+make test         # 98 tests; no model needed
 make demo         # runs the 10 demo scenarios, writes demo-output/index.html
 open demo-output/index.html
 ```

@@ -10,9 +10,13 @@ from typing import Any
 
 from .base import Diagnosis
 
-_RETRY_RE = re.compile(r"(?i)\bretr(y|ying|ied)\b|attempt\s*\d")
+_RETRY_RE = re.compile(r"(?i)\bretr(ying|ied)\b(?! (tomorrow|later|next))|\battempt\s*#?([2-9]|\d\d)|\bretry\s*#?\d")
+_LOG_ERROR_RE = re.compile(r"(?i)(fatal|exception|\berror\b|cannot|can't|failed|not found|no such|denied|refused|timed out"
+                           r"|no space|too large|killed)")
+_LOG_SKIP_RE = re.compile(r"(?i)(\bskip|nothing to do|no new data|already running|another (run|instance)|lock ?file)")
+_DATE_RE = re.compile(r"\b\d{4}-\d\d-\d\d\b")
 _DUPLICATE_QUERY_RE = re.compile(r"(?is)\bhaving\b.*>\s*1\b|\bcount\s*\(\s*\*\s*\)\s*-\s*count\s*\(\s*distinct")
-_EMPTY_VALUE_RE = re.compile(r"[:=]\s*(\[\s*\]|\{\s*\}|null|none|false|0|\"\")[\s\]}]*$", re.I)
+_EMPTY_VALUE_RE = re.compile(r"[:=]\s*(\[\s*\]|\{\s*\}|null|none|false|0|\"\"|'')[\s\]}]*$", re.I)
 _ERRORISH_RE = re.compile(r"(?i)(fatal|traceback|exception|error|cannot|warn(ing)?|timeout|timed out|partial|failed)")
 _EXC_LINE_RE = re.compile(r"^\s*[A-Za-z_][\w.]*(Error|Exception|Timeout)\b:?.*$", re.M)
 
@@ -28,6 +32,15 @@ class RulesProvider:
     name = "rules"
 
     def diagnose(self, bundle: dict[str, Any]) -> Diagnosis:
+        d = self._explain(bundle)
+        if bundle.get("verdict") != "REPORTED_FAILURE" and bundle.get("failed_or_errored_checks"):
+            run = bundle.get("run", {})
+            clue = _log_clue(run.get("stderr_tail", "")) or _log_clue(run.get("stdout_tail", ""))
+            if clue and clue[:60] not in d.likely_cause:
+                d.likely_cause += f" The job's log says: {clue!r}."
+        return d
+
+    def _explain(self, bundle: dict[str, Any]) -> Diagnosis:
         run = bundle.get("run", {})
         logs = f"{run.get('stdout_tail', '')}\n{run.get('stderr_tail', '')}"
         checks = bundle.get("failed_or_errored_checks", [])
@@ -61,7 +74,9 @@ class RulesProvider:
         for c in checks:
             ev = c.get("evidence", {}) or {}
             if c["type"] == "file" and ev.get("exists") is False:
-                written = [f for f in ev.get("nearby_files", []) if isinstance(f, dict) and f.get("modified_during_run")]
+                # A log written next to the output is not "the output under another name".
+                written = [f for f in ev.get("nearby_files", []) if isinstance(f, dict) and f.get("modified_during_run")
+                           and f.get("name_similarity", 0) >= 0.5]
                 expected_name = ev.get("file") or str(ev.get("path", "")).rsplit("/", 1)[-1]
                 if written:
                     best = max(written, key=lambda f: f.get("name_similarity", 0))
@@ -79,7 +94,7 @@ class RulesProvider:
                                "The job skipped its write step, or wrote to another directory.",
                                "Make the job verify its output exists before exiting 0.",
                                "Check the job's working directory and output path settings.", "high",
-                               "No file was written nearby during the run, so the destination is unknown.")
+                               "No file with a similar name was written nearby, so the destination is unknown.")
             if c["type"] == "file" and ev.get("modified_during_run") is False:
                 return self._d("The expected file exists but was not rewritten by this run (stale output).",
                                "The job exited early or wrote nothing new, and an old file from an earlier run "
@@ -87,6 +102,8 @@ class RulesProvider:
                                "Write output atomically (temp file then rename) and fail if nothing was produced.",
                                "Check the job's logs for an early-exit branch.", "medium",
                                "The file's modified time comes before the run start.")
+            if c["type"] == "file" and c["status"] == "fail" and ev.get("exists"):
+                return self._file_content(c, ev)
             if c["type"] == "sqlite" and c["status"] == "fail":
                 return self._sqlite(c, ev, logs)
             if c["type"] == "http" and ev.get("status") != ev.get("expected_status"):
@@ -114,7 +131,7 @@ class RulesProvider:
                 exc_line = _last_exception(logs)
                 return self._d(f"The job exited 0 but its own output failed a check: {c['expected']}.",
                                "The job logged a problem (or missed its success marker) but still exited 0; "
-                               "it swallowed an error" + (f" ({exc_line})" if exc_line else "") + ".",
+                               "it may have swallowed an error" + (f" ({exc_line})" if exc_line else "") + ".",
                                "Let the error reach the top level (re-raise) so the job exits non-zero.",
                                "Read the log tail in the evidence.", "medium", "Based on log text only.")
             if c["status"] == "error":
@@ -130,6 +147,30 @@ class RulesProvider:
                            "No known pattern matched.", "Inspect the evidence below.",
                            "Compare expected with actual output.", "high", "No heuristic matched.")
         return self._d("No problem found.", "n/a", "n/a", "n/a", "low", "All checks passed.")
+
+    def _file_content(self, c: dict[str, Any], ev: dict[str, Any]) -> Diagnosis:
+        name, actual = ev.get("file") or "the file", c["actual"]
+        want_date, got_date = _DATE_RE.search(c["expected"].rsplit("==", 1)[-1]), _DATE_RE.search(actual)
+        if "==" in c["expected"] and want_date and got_date and want_date.group(0) != got_date.group(0):
+            return self._d(
+                f"The job exited 0 and wrote {name}, but its content is for {got_date.group(0)}, not {want_date.group(0)}.",
+                "The source still had an older day's data, or the job worked out the date wrongly.",
+                "Compare the date in the source data with the run date before writing, and exit non-zero when they differ.",
+                "Check whether the source was updated for this run, then the job's date and time zone.", "medium",
+                "The wrong date is certain; whether it came from the source or the job is not.")
+        if ev.get("size_bytes") == 0 or _EMPTY_VALUE_RE.search(actual):
+            return self._d(
+                f"The job exited 0 and wrote {name}, but there is no data in it ({actual}).",
+                "The job's source was empty or could not be read, and the job wrote its output anyway.",
+                "Count the records before writing the output, and exit non-zero when there are none.",
+                "Check the job's source (file, database or API) for this run.", "medium",
+                "The output is certainly empty; why the source gave nothing is not visible from here.")
+        return self._d(
+            f"The job exited 0 and wrote {name}, but its content is not as expected ({actual}).",
+            "The job ran on incomplete or changed input, or stopped part-way through writing.",
+            "Check the content in the job before it reports success, and write to a temporary file that is renamed at the end.",
+            "Compare the start of the file in the evidence with a good day's file.", "high",
+            f"The check only shows what is missing: expected {c['expected']}.")
 
     def _sqlite(self, c: dict[str, Any], ev: dict[str, Any], logs: str) -> Diagnosis:
         expected, actual = c["expected"], c["actual"]
@@ -179,6 +220,11 @@ class RulesProvider:
         return Diagnosis(diagnosis=diagnosis, likely_cause=cause, suggested_fix=fix, next_step=step,
                          uncertainty=unc, uncertainty_reason=why, provider=self.name, model="heuristics-v1",
                          latency_ms=0)
+
+
+def _log_clue(text: str) -> str:
+    """The log line most likely to matter: an exception, then an error, then a note that work was skipped."""
+    return _last_exception(text) or _first_line_matching(text, _LOG_ERROR_RE) or _first_line_matching(text, _LOG_SKIP_RE)
 
 
 def _last_exception(text: str) -> str:

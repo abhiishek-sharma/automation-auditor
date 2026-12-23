@@ -268,6 +268,33 @@ class ExplanationTests(RunCase):
             text = self.explain([{"type": "http", "url": s.url + "/y", "json_field": "items", "op": "non_empty"}])
             self.assertNotIn("response mentions", text)
 
+    def test_file_with_the_wrong_content(self):
+        report = [{"type": "file", "path": "r.json", "fresh": True, "json_field": "date", "op": "equals",
+                   "value": "2026-12-02"}]
+        text = self.explain(report, sh("""echo '{"date": "2026-12-01"}' > r.json"""))
+        self.assertIn("content is for 2026-12-01, not 2026-12-02", text)
+        text = self.explain([{**report[0], "json_field": "n", "op": "gt", "value": 0}], sh("""echo '{"n": 0}' > r.json"""))
+        self.assertIn("there is no data in it", text)
+        text = self.explain([{"type": "file", "path": "r.csv", "contains": "id"}], sh(": > r.csv"))
+        self.assertIn("there is no data in it", text)
+        text = self.explain([{"type": "file", "path": "r.csv", "contains": "COMMIT"}], sh("echo half > r.csv"))
+        self.assertIn("content is not as expected", text)
+
+    def test_log_line_that_explains_the_failure_is_quoted(self):
+        for script, clue in (("echo 'jq: command not found' >&2; : > o.csv", "jq: command not found"),
+                             ("echo 'lock file found, another run in progress'", "another run in progress")):
+            self.assertIn(clue, self.explain([{"type": "file", "path": "o.csv", "contains": "id"}], sh(script)))
+
+    def test_log_next_to_the_output_is_not_taken_for_the_output(self):
+        text = self.explain([{"type": "file", "path": "latest.json"}], sh("echo x > cron.out"))
+        self.assertNotIn("cron.out", text)
+
+    def test_promise_to_retry_later_is_not_a_retry(self):
+        text = self.explain(self.db_check([1], query="SELECT COUNT(*) FROM o WHERE i < 30",
+                                          expect_scalar={"op": "equals", "value": 0}),
+                            ["echo", "error during run, will retry tomorrow"])
+        self.assertNotIn("re-inserted", text)
+
     def test_missing_command_and_timeout_are_named(self):
         self.assertIn("no-such-cmd", self.explain([DONE], ["no-such-cmd"]))
         text = self.explain([DONE], sh("echo step 3; sleep 9"), timeout_seconds=0.5)
