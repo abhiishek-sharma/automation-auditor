@@ -95,3 +95,12 @@ class SqliteRunTests(RunCase):
         self.db(1, "o#1 50%?.db")
         r = self.run_job([{**self.rows_check("equals", 1)[0], "db": "o#1 50%?.db"}])
         self.assertEqual(r.returncode, 0, r.out)
+
+
+class ExitCodeTests(RunCase):
+    def test_usage_mistakes_do_not_look_like_verdicts(self):
+        for args in ([], ["run"], ["frobnicate"], ["run", "x.json", "--provider", "gpt"],
+                     ["inspect", "x.json", "--exit-code", "abc"]):
+            with self.subTest(args=args):
+                self.assertEqual(self.cli(*args).returncode, 4)
+        self.assertEqual(self.cli("--help").returncode, 0)

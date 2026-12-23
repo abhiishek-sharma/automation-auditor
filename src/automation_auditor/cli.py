@@ -5,6 +5,7 @@ import argparse
 import datetime as _dt
 import json
 import sys
+import traceback
 from pathlib import Path
 
 from . import __version__
@@ -39,8 +40,15 @@ def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--format", choices=["text", "json", "md"], default="text", help="stdout format")
 
 
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str):
+        """argparse exits with 2, which here means REPORTED_FAILURE."""
+        self.print_usage(sys.stderr)
+        self.exit(CONFIG_ERROR_EXIT, f"{self.prog}: error: {message}\n")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="automation-auditor", description=__doc__)
+    ap = _Parser(prog="automation-auditor", description=__doc__)
     ap.add_argument("--version", action="version", version=f"automation-auditor {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -139,6 +147,13 @@ def main(argv: list[str] | None = None) -> int:
         return _emit(evaluate(job, run, diag), args)
     except (ConfigError, OSError, json.JSONDecodeError, ValueError) as exc:
         print(f"automation-auditor: error: {exc}", file=sys.stderr)
+        return CONFIG_ERROR_EXIT
+    except KeyboardInterrupt:
+        print("automation-auditor: interrupted", file=sys.stderr)
+        return 130
+    except Exception:  # Python would exit with 1, which here means SILENT_FAILURE
+        traceback.print_exc()
+        print("automation-auditor: error: unexpected problem, no verdict was reached", file=sys.stderr)
         return CONFIG_ERROR_EXIT
 
 
