@@ -118,21 +118,29 @@ def _warn(job) -> None:
 
 def _emit(result, args) -> int:
     d = result.to_dict()
+    exit_code = result.verdict.exit_code
     if not args.no_save:
-        paths = save(result, Path(args.out))
-        d["report_files"] = {k: str(v) for k, v in paths.items()}
+        try:
+            paths = save(result, Path(args.out))
+            d["report_files"] = {k: str(v) for k, v in paths.items()}
+        except OSError as exc:  # the job has run, so its verdict must still come out
+            print(f"automation-auditor: error: could not write reports to {args.out}: {exc}", file=sys.stderr)
+            exit_code = exit_code or CONFIG_ERROR_EXIT
     if args.format == "json":
         print(json.dumps(d, indent=2, default=str))
     elif args.format == "md":
         print(render_markdown(d))
     else:
         print(render_terminal(d, color=sys.stdout.isatty()))
-        if not args.no_save:
+        if "report_files" in d:
             print(f"  report:   {d['report_files']['html']}")
-    return result.verdict.exit_code
+    return exit_code
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):  # a terminal that can't show a character must not cost the verdict
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     args = build_parser().parse_args(argv)
     try:
         if args.cmd == "demo":

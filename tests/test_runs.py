@@ -34,7 +34,8 @@ class RunCase(TempDirCase):
         return self.cli("run", "job.json", *args, env=env)
 
     def report(self, ext="json"):
-        text = sorted((self.dir / ".automation-auditor/reports").glob(f"*.{ext}"))[-1].read_text(encoding="utf-8")
+        files = (self.dir / ".automation-auditor/reports").glob(f"*.{ext}")
+        text = max(files, key=lambda p: p.stat().st_mtime_ns).read_text(encoding="utf-8")
         return json.loads(text) if ext == "json" else text
 
 
@@ -197,6 +198,29 @@ class ReportTests(RunCase):
         self.run_job([{**DONE, "contains": "password=${PW}"}], ["echo", "postgres://u:${PW}@h/db"], env={"PW": "s3cr3tpw"})
         for ext in ("json", "md", "html"):
             self.assertNotIn("s3cr3tpw", self.report(ext))
+
+    def test_verdict_is_shown_when_the_report_cannot_be_written(self):
+        (self.dir / "blocked").write_text("a file, not a folder")
+        for word, verdict, code in (("done", "[OK]", 4), ("no", "[SILENT_FAILURE]", 1)):
+            r = self.run_job([DONE], ["echo", word], "--out", "blocked")
+            self.assertEqual(r.returncode, code)
+            self.assertIn(verdict, r.out)
+            self.assertIn("could not write reports", r.err)
+
+    def test_verdict_survives_a_terminal_without_unicode(self):
+        r = self.run_job([{**DONE, "contains": "नमस्ते"}], ["echo", "x"], env={"PYTHONIOENCODING": "ascii"})
+        self.assertEqual(r.returncode, 1, r.err)
+        self.assertIn("SILENT_FAILURE", r.out)
+
+    def test_unknown_times_and_other_alphabets(self):
+        self.spec([DONE, {"type": "file", "path": "o/a"}])
+        (self.dir / "o").mkdir()
+        (self.dir / "o/रिपोर्ट.csv").write_text("x")
+        r = self.cli("inspect", "job.json", "--exit-code", "0")
+        self.assertIn("duration: -\n", r.out)
+        self.assertIn("duration: -\n", self.report("md"))
+        self.assertIn("<dt>Duration</dt><dd>-</dd>", self.report("html"))
+        self.assertIn("रिपोर्ट.csv", self.report("html").split("Evidence")[-1])
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "needs a file system that accepts any bytes in names")
     def test_hostile_file_name(self):

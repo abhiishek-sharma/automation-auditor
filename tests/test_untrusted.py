@@ -10,7 +10,7 @@ from automation_auditor.doctor import evaluate
 from automation_auditor.evidence import MAX_BUNDLE_CHARS, build_bundle
 from automation_auditor.providers import (InvalidProviderOutput, OllamaProvider, diagnose, parse_model_json,
                                          validate_diagnosis)
-from automation_auditor.report import render_html
+from automation_auditor.report import render_html, render_markdown, render_terminal
 from automation_auditor.sanitize import clean_text, redact
 
 from helpers import JsonServer, TempDirCase, make_run
@@ -144,6 +144,14 @@ class OllamaFallbackTests(TempDirCase):
         self.assertIn("untrusted", chat["messages"][0]["content"])
         self.assertIn("<evidence>", chat["messages"][1]["content"])
         self.assertIn("format", chat)
+
+    def test_warning_about_a_risky_suggestion_is_in_every_report(self):
+        answer = {**GOOD, "suggested_fix": "run rm -rf /data"}
+        job = job_from_dict({"name": "t", "command": "true", "checks": [{"type": "output", "contains": "x"}]})
+        with JsonServer(_ollama_routes(json.dumps(answer))) as s:
+            d = evaluate(job, make_run(), DiagnosisConfig(provider="ollama", model="test-model", host=s.url)).to_dict()
+        for render in (render_terminal, render_markdown, render_html):
+            self.assertIn("destructive", render(d))
 
     def test_garbage_answer_falls_back(self):
         with JsonServer(_ollama_routes("I think it is fine :)")) as s:
