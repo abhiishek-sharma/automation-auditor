@@ -214,8 +214,8 @@ automation-auditor web --export view.html    # one file that opens without the t
 ```
 
 A robot mannequin shows one job at a time. Its chest repeats what the job said (the exit code), and the parts that light
-up are its checks: hands for files, belly for the database, ear for the web, neck for the job's output and legs for the
-size history. A silent failure is the robot that smiles and gives a thumbs-up while a part of it glows red.
+up are its checks: hand for files, belly for the database, ears for the web and the job's output, and leg for the size
+history. A silent failure is the robot that smiles and gives a thumbs-up while a part of it glows red.
 
 - Pick a job, step through its last 30 runs, and read the failed checks, the diagnosis and the log.
 - The page looks for new reports every 10 seconds. It is read-only and never runs a job.
