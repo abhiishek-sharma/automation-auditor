@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import traceback
+import webbrowser
 from pathlib import Path
 
 from . import __version__
@@ -17,6 +18,7 @@ from .history import History
 from .providers import OllamaProvider, ProviderUnavailable, resolve_settings
 from .report import render_markdown, render_terminal
 from .runner import inspect_run, local_date, parse_time, run_job
+from .web import DEFAULT_PORT, Reports, make_server, page
 
 CONFIG_ERROR_EXIT = 4
 
@@ -93,6 +95,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--results-file", help="also write the measured results table (Markdown) here")
     p.add_argument("--only", action="append", help="run only these scenario names")
 
+    p = sub.add_parser("web", help="show the saved reports in the browser, on this computer only")
+    p.add_argument("--out", default=".automation-auditor/reports", help="the report folder the jobs use")
+    p.add_argument("--port", type=int, help=f"port on 127.0.0.1 (default: {DEFAULT_PORT}, or a free one if it is taken)")
+    p.add_argument("--no-open", action="store_true", help="only print the address")
+    p.add_argument("--export", metavar="FILE", help="write one HTML file with the reports in it, and stop")
+
     p = sub.add_parser("status", help="show whether the local Ollama model is available")
     p.add_argument("--model")
     return ap
@@ -116,6 +124,35 @@ def _read_record(path: str) -> dict:
         if not isinstance(rec.get(key) or "", str):
             raise ConfigError(f"{path}: {key} must be text")
     return rec
+
+
+def _web(args) -> int:
+    folder = Path(args.out)
+    if args.export:
+        data = Reports(folder).load()
+        if not data["reports"]:
+            raise ConfigError(f"no reports in {folder}")
+        Path(args.export).write_text(page(data), encoding="utf-8")
+        print(f"ok: {args.export} written with {len(data['reports'])} report(s); it contains job logs, so mind who gets it")
+        return 0
+    if args.port is not None and not 0 <= args.port <= 65535:
+        raise ConfigError(f"--port must be from 0 to 65535, got {args.port}")
+    try:
+        server = make_server(folder, DEFAULT_PORT if args.port is None else args.port)
+    except OSError as exc:
+        if args.port is not None:
+            raise ConfigError(f"cannot use port {args.port}: {exc.strerror}") from exc
+        server = make_server(folder, 0)
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    print(f"Automation Doctor: {url}  (reports from {folder}; Ctrl-C stops it)", flush=True)
+    if not args.no_open:
+        webbrowser.open(url)
+    with server:
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print()
+    return 0
 
 
 def _warn(job) -> None:
@@ -195,6 +232,9 @@ def main(argv: list[str] | None = None) -> int:
             _warn(job)
             print(f"ok: {job.name}: {len(job.checks)} check(s): " + ", ".join(c["type"] for c in job.checks))
             return 0
+
+        if args.cmd == "web":
+            return _web(args)
 
         if args.cmd == "reset":
             name = load_job_name(args.job, _vars(args.var))

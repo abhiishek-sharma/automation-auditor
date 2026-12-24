@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Automation Doctor</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a1517);--ink:light-dark(#10282b,#e9f3f2);--soft:light-dark(#4d6568,#9db5b6);
+--line:light-dark(#d5e2e1,#22383b);--scene:light-dark(#0c747b,#07383d);--floor:light-dark(#095c62,#052a2e);
+--bad:light-dark(#bf2f1c,#ff8a78);--unk:light-dark(#7c5700,#ffd35c);--ok:light-dark(#0c6a70,#7fdcd8);--code:light-dark(#eef4f3,#10252a);
+--coral:#ff5d48;--sun:#ffcf3f;--lit:#c9fffa}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 ui-rounded,"SF Pro Rounded","Hiragino Maru Gothic ProN",Nunito,Quicksand,system-ui,sans-serif;overflow-x:clip}
+button,input{font:inherit;color:inherit}button{cursor:pointer}
+:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
+header{display:flex;flex-wrap:wrap;gap:4px 24px;align-items:baseline;padding:16px max(16px,3vw) 12px}
+h1{margin:0;font-size:24px;line-height:1.1}
+#sum{margin:0;flex:1 1 220px}#fresh{margin:0;font-size:14px;color:var(--soft)}
+main{display:grid;grid-template-columns:minmax(0,1fr)}
+nav{padding:0 max(16px,3vw) 12px}
+.tools{display:flex;gap:8px;margin-bottom:10px}
+#q{flex:1;height:44px;padding:0 14px;border:1px solid var(--line);border-radius:22px;background:var(--bg)}
+#only{height:44px;padding:0 16px;border:1px solid var(--line);border-radius:22px;background:none;white-space:nowrap}
+#only[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#jobs{display:flex;gap:8px;overflow-x:auto;padding:3px;margin:-3px}
+#jobs button{flex:none;display:flex;align-items:center;gap:10px;min-height:48px;max-width:260px;padding:6px 14px 6px 10px;border:0;border-radius:14px;background:var(--code);text-align:start}
+#jobs button[aria-current=true]{background:var(--scene);color:#fff}
+#jobs b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;line-height:1.25}
+#jobs small{display:block;font-size:13px;color:var(--soft);white-space:nowrap}#jobs [aria-current=true] small{color:#d8efee}
+.dot{flex:none;width:22px;height:22px}
+#scene{position:relative;background:var(--scene);color:#fff;padding:20px max(16px,3vw) 0;overflow:hidden}
+#scene::after{content:"";position:absolute;inset:auto 0 0;height:84px;background:var(--floor)}
+#say{position:relative;z-index:1;max-width:560px;margin:0 auto;text-align:center}
+#say h2{margin:0;font-size:clamp(28px,4.4vw,38px);line-height:1.08;text-wrap:balance}
+#say p{margin:6px 0 0;overflow-wrap:anywhere}
+#bot{position:relative;z-index:1;display:block;width:100%;max-width:470px;height:auto;margin:0 auto}
+#bot text{font-size:16.5px;fill:#fff}#bot .sub{font-size:15px;fill:#cfeceb}
+#bot .part{cursor:pointer}#bot .part:focus-visible{outline:none}#bot .part:focus-visible .tag,#bot .part.on .tag{stroke:var(--sun);stroke-width:2.5}
+#bot .tag{fill:light-dark(#075158,#03262a);stroke:none}
+.pulse{animation:p 1.6s ease-in-out infinite alternate}@keyframes p{to{opacity:.25}}
+@media(prefers-reduced-motion:reduce){.pulse{animation:none}}
+#info{padding:22px max(16px,3vw) 48px}
+#info h3{margin:26px 0 8px;font-size:19px;line-height:1.2}#info h3:first-child{margin-top:0}
+#runs{display:flex;gap:6px;overflow-x:auto;padding:4px;margin:-4px}
+#runs button{flex:none;width:44px;padding:6px 0 4px;border:0;border-radius:12px;background:none;font-size:13px;line-height:1.2;text-align:center}
+#runs button[aria-current=true]{background:var(--code);box-shadow:inset 0 0 0 2px var(--ink)}#runs .dot{display:block;margin:0 auto 3px}
+ul{list-style:none;margin:0;padding:0}
+#checks li{display:grid;grid-template-columns:24px 1fr;gap:2px 12px;padding:12px 10px;margin:0 -10px;border-top:1px solid var(--line)}
+#checks li.on{background:var(--code);border-radius:12px}
+#checks .dot{margin-top:1px}#checks b{font-weight:600}#checks p{margin:2px 0 0;grid-column:2;font-size:15px;color:var(--soft);overflow-wrap:anywhere}
+#checks .fail p strong{color:var(--bad)}#checks .error p strong{color:var(--unk)}#checks p strong{font-weight:600;color:var(--ink)}
+dl{margin:0}dl div{padding:9px 0;border-top:1px solid var(--line)}dt{font-weight:600}dd{margin:0;overflow-wrap:anywhere}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:0 20px}
+details{margin-top:14px}summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}summary::before{content:"+";width:20px}details[open] summary::before{content:"\2212"}
+pre{margin:0 0 12px;padding:12px;border-radius:12px;background:var(--code);font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow-y:auto}
+code{font:14px ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+.quiet{color:var(--soft);font-size:15px}
+@media(min-width:1000px){
+ main{grid-template-columns:270px minmax(380px,1fr) minmax(360px,1.05fr);min-height:calc(100vh - 62px)}
+ nav{padding:4px 14px 24px max(16px,3vw)}.tools{flex-wrap:wrap}#q{flex:1 1 100%}
+ #jobs{flex-direction:column;overflow:visible}#jobs button{max-width:none;width:100%}#jobs small{white-space:normal}
+ #scene{display:flex;flex-direction:column;justify-content:space-between}#info{padding:20px max(20px,3vw) 48px 28px}
+}
+</style>
+</head>
+<body>
+<header><h1>Automation Doctor</h1><p id="sum" role="status">Looking for reports</p><p id="fresh"></p></header>
+<main>
+<nav aria-label="Jobs"><div class="tools"><input id="q" type="search" placeholder="Find a job" aria-label="Find a job" autocomplete="off"><button id="only" type="button" aria-pressed="false">Problems only</button></div><div id="jobs"></div></nav>
+<section id="scene" aria-live="polite"><div id="say"></div><svg id="bot" viewBox="0 0 400 520" role="group" aria-label="Robot mannequin showing the job's checks"></svg></section>
+<section id="info"></section>
+</main>
+<script id="data" type="application/json">null</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const KIND = {  // verdict: [short name, what the robot says, rank in the list, face]
+  SILENT_FAILURE: ['Silent failure', 'It says it is fine. It is not.', 0, 'smile'],
+  REPORTED_FAILURE: ['Reported failure', 'It failed, and it said so.', 1, 'down'],
+  UNVERIFIED: ['Not verified', 'I could not tell.', 2, 'puzzled'],
+  OK: ['Healthy', 'All good.', 3, 'happy']};
+const PART = {  // check type: [label, where its light sits, label box x and y]
+  output: ['Output', 200, 92, 286, 62], http: ['Web', 158, 66, 14, 62], file: ['Files', 108, 296, 6, 206],
+  sqlite: ['Database', 200, 262, 286, 276], previous: ['Size history', 222, 372, 280, 362]};
+const KNOWN = k => KIND[k] || KIND.UNVERIFIED;
+let data = {reports: []}, jobs = [], sel = null, run = null, part = null;
+
+const mark = (s, size = 22) => {
+  const [bg, d] = {pass: ['#0e8a90', 'M6 11.5l3.4 3.4L16 8'], fail: ['#e2412c', 'M7.3 7.3l7.4 7.4M14.7 7.3l-7.4 7.4'], error: ['#a87400', 'M8 8.4c.3-3.4 6-3.2 6 .1 0 2.3-3 2.3-3 4.500M11 16.300v.2']}[s] || ['#8a9a9c', 'M7 11h8'];
+  return `<svg class="dot" viewBox="0 0 22 22" width="${size}" height="${size}" aria-hidden="true"><circle cx="11" cy="11" r="11" fill="${bg}"/><path d="${d}" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+};
+const vmark = code => mark({OK: 'pass', SILENT_FAILURE: 'fail', REPORTED_FAILURE: 'fail', UNVERIFIED: 'error'}[code] || 'error');
+const when = t => { const d = new Date(t * 1000); return isNaN(d) || !t ? 'time unknown' : d.toLocaleString([], {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}); };
+const day = t => { const d = new Date(t * 1000); return isNaN(d) || !t ? '?' : d.toLocaleDateString([], {day: 'numeric', month: 'short'}); };
+const worst = list => list.some(c => c.status === 'fail') ? 'fail' : list.some(c => c.status === 'error') ? 'error' : 'pass';
+
+function group() {
+  const by = new Map();
+  for (const r of data.reports) by.has(r.job.name) ? by.get(r.job.name).push(r) : by.set(r.job.name, [r]);
+  jobs = [...by].map(([name, runs]) => ({name, runs: runs.sort((a, b) => (b.run.started_at || 0) - (a.run.started_at || 0))}));
+  jobs.sort((a, b) => KNOWN(a.runs[0].verdict.code)[2] - KNOWN(b.runs[0].verdict.code)[2] || a.name.localeCompare(b.name));
+}
+
+// ---- the robot mannequin
+function arm(side, up, bend, thumb) {  // hangs from the shoulder ball; angles in degrees, outwards
+  const s = side, x = 200 + s * 66;
+  const hand = thumb
+    ? `<g transform="translate(0 66) rotate(${s * (up + bend)})"><path d="M-7-8q-3-22 5-25 8-1 8 9v14h-13z" fill="url(#shell)"/><rect x="-15" y="-11" width="32" height="25" rx="9" fill="url(#shell)"/><path d="M4-4h10M4 2h10M4 8h9" stroke="#b9ae98" stroke-width="2" stroke-linecap="round"/></g>`
+    : `<path d="M-11 60h22l3 18q1 12-8 14h-12q-9-2-8-14z" fill="url(#shell)"/><path d="M-4 76v14M4 76v14" stroke="#b9ae98" stroke-width="2"/>`;
+  return `<g transform="translate(${x} 182) rotate(${-s * up})"><path d="M-12 8h24l-3 62h-18z" fill="url(#shell)"/><path d="M${s > 0 ? 3 : 4} 8h${s > 0 ? 9 : 8}l-3 62h-6z" fill="#000" opacity=".09"/>
+    <g transform="translate(0 78) rotate(${-s * bend})"><path d="M-10 6h20l-2 52h-16z" fill="url(#shell)"/><path d="M3 6h7l-2 52h-5z" fill="#000" opacity=".09"/>${hand}<circle r="11" fill="url(#joint)"/></g><circle r="17" fill="url(#joint)"/><circle cx="-5" cy="-5" r="4" fill="#fff" opacity=".5"/></g>`;
+}
+const leg = s => `<g transform="translate(${200 + s * 25} 322)"><path d="M-15 6h30l-4 66h-22z" fill="url(#shell)"/><path d="M4 6h11l-4 66h-7z" fill="#000" opacity=".09"/><path d="M-11 86h22l-3 58h-16z" fill="url(#shell)"/><path d="M3 86h8l-3 58h-5z" fill="#000" opacity=".09"/><circle cy="80" r="12" fill="url(#joint)"/><circle r="14" fill="url(#joint)"/><path d="M-13 146h24q${s > 0 ? 14 : 4} 3 ${s > 0 ? 14 : 4} 16h-${s > 0 ? 40 : 40}q-2-12 8-16z" fill="url(#shell)"/></g>`;
+const EYES = {
+  happy: '<path d="M176 74q7-11 14 0M210 74q7-11 14 0"/>', smile: '<path d="M176 74q7-11 14 0M210 74q7-11 14 0"/>',
+  down: '<path d="M177 66l11 11M188 66l-11 11M212 66l11 11M223 66l-11 11"/>', puzzled: '<path d="M176 71h14"/><circle cx="217" cy="71" r="6"/>',
+  off: '<path d="M177 72h12M211 72h12" opacity=".45"/>'};
+const MOUTH = {happy: 'M190 96q10 8 20 0', smile: 'M186 94q14 13 28 0', down: 'M189 100q11-9 22 0', puzzled: 'M190 98l7-3 6 4 7-3', off: 'M191 97h18'};
+
+function light(x, y, state, r = 11) {
+  if (!state) return `<circle cx="${x}" cy="${y}" r="${r}" fill="#d9d0bd" stroke="#b9ae98" stroke-width="2"/>`;
+  const c = {pass: 'var(--lit)', fail: 'var(--coral)', error: 'var(--sun)'}[state];
+  const d = {pass: 'M-5 0l3.5 3.500L5-4', fail: 'M-4-4l8 8M4-4l-8 8', error: 'M-3.5-3c.5-3.5 7-3 7 .3 0 2.2-3.5 2-3.5 4M0 5v.2'}[state];
+  return `${state !== 'pass' ? `<circle class="pulse" cx="${x}" cy="${y}" r="${r + 11}" fill="${c}" opacity=".7"/>` : ''}<circle cx="${x}" cy="${y}" r="${r + 2}" fill="#163f43"/><circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/><path transform="translate(${x} ${y})" d="${d}" fill="none" stroke="#0c2a2d" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`;
+}
+function robot(r) {
+  const face = r ? KNOWN(r.verdict.code)[3] : 'off', checks = r ? r.checks : [];
+  const pose = {happy: [[-1, 12, 6], [1, 46, 104]], smile: [[-1, 12, 6], [1, 34, 92, 1]], down: [[-1, 12, 6], [1, 3, 0]], puzzled: [[-1, 12, 6], [1, 20, 38]], off: [[-1, 4, 0], [1, 4, 0]]}[face];
+  const tilt = {down: 9, puzzled: -7}[face] || 0;
+  let lights = '', tags = '';
+  for (const [type, [label, x, y, tx, ty]] of Object.entries(PART)) {
+    const mine = checks.filter(c => c.type === type), state = mine.length ? worst(mine) : '';
+    if (type === 'output') { if (state) lights += light(x, y + 38, state, 9); }
+    else if (type !== 'file' || state) lights += light(x, y, state, type === 'http' ? 8 : 11);
+    if (!state) continue;
+    const bad = mine.filter(c => c.status === state).length, left = tx < 200;
+    const word = {pass: 'passed', fail: 'failed', error: 'unclear'}[state], text = state === 'pass' ? (bad > 1 ? `${bad} passed` : word) : mine.length > 1 ? `${bad} of ${mine.length} ${word}` : word;
+    const w = type === 'file' ? 110 : left ? 92 : type === 'previous' ? 114 : 100, by = type === 'output' ? y + 38 : y;
+    tags += `<g class="part${part === type ? ' on' : ''}" role="button" tabindex="0" data-type="${type}" aria-label="${label}: ${text}">
+      <path d="${type === 'file' ? `M${tx + w - 26} ${ty + 46}L${x - 4} ${y - 14}` : `M${left ? tx + w : tx} ${ty + 23}L${left ? x - 14 : x + 14} ${by}`}" stroke="#fff" stroke-width="1.5" opacity=".75"/><rect class="tag" x="${tx}" y="${ty}" width="${w}" height="46" rx="12"/>
+      <text x="${tx + 10}" y="${ty + 20}">${label}</text><text class="sub" x="${tx + 10}" y="${ty + 38}">${text}</text></g>`;
+  }
+  const code = r ? r.run.exit_code : null, said = r ? (r.run.timed_out ? 'timed out' : code === null || code === undefined ? 'no exit' : 'exit ' + code) : 'off';
+  $('bot').innerHTML = `<defs><linearGradient id="shell" x1="0" x2="1"><stop stop-color="#fffaf0"/><stop offset="1" stop-color="#ddd3c0"/></linearGradient><radialGradient id="joint" cx=".35" cy=".3"><stop stop-color="#f2b65a"/><stop offset="1" stop-color="#a86a1c"/></radialGradient><linearGradient id="pole" x1="0" x2="1"><stop stop-color="#dfeeee"/><stop offset="1" stop-color="#6d8d90"/></linearGradient></defs>
+    <circle cx="200" cy="222" r="176" fill="#fff" opacity=".07"/><circle cx="200" cy="222" r="128" fill="#fff" opacity=".07"/>
+    <ellipse cx="206" cy="496" rx="108" ry="15" fill="#000" opacity=".25"/><path d="M118 482h164v8q-82 22-164 0z" fill="#6d8d90"/><ellipse cx="200" cy="482" rx="82" ry="13" fill="#dfeeee"/><path d="M195 300h10v182h-10z" fill="url(#pole)"/>
+    ${leg(-1)}${leg(1)}
+    <path d="M168 296h64l10 22q-42 22-84 0z" fill="url(#shell)"/><circle cx="200" cy="294" r="19" fill="url(#joint)"/>
+    <path d="M136 176q2-20 26-23h76q24 3 26 23l-14 78q-6 34-50 34t-50-34z" fill="url(#shell)"/><path d="M226 153h12q24 3 26 23l-14 78q-6 34-50 34 34-8 38-52z" fill="#000" opacity=".08"/>
+    <path d="M148 236q52 14 104 0" fill="none" stroke="#b9ae98" stroke-width="2"/>
+    <g aria-label="The job's own word: ${esc(said)}"><rect x="158" y="176" width="84" height="40" rx="12" fill="#163f43"/><text x="200" y="202" text-anchor="middle" style="fill:${code === 0 ? 'var(--lit)' : r ? 'var(--coral)' : '#6d8d90'};font-weight:600">${esc(said)}</text></g>
+    <g transform="rotate(${tilt} 200 140)"><path d="M190 126h20v28h-20z" fill="url(#pole)"/><circle cx="200" cy="140" r="13" fill="url(#joint)"/>
+      <path d="M151 66l-8-34" stroke="#dfeeee" stroke-width="4" stroke-linecap="round"/><circle cx="142" cy="28" r="7" fill="url(#joint)"/>
+      <path d="M200 20c36 0 53 24 53 54 0 32-23 58-53 58s-53-26-53-58c0-30 17-54 53-54z" fill="url(#shell)"/><path d="M222 24c22 8 31 28 31 50 0 32-23 58-53 58 30-10 42-60 22-108z" fill="#000" opacity=".08"/>
+      <path d="M200 20v26" stroke="#b9ae98" stroke-width="2"/><rect x="160" y="50" width="80" height="60" rx="26" fill="#163f43"/><path d="M172 58q12-6 30-5" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".3" fill="none"/>
+      <g fill="none" stroke="${{down: 'var(--coral)', puzzled: 'var(--sun)'}[face] || 'var(--lit)'}" stroke-width="4" stroke-linecap="round">${EYES[face]}<path d="${MOUTH[face]}" stroke-width="3"/></g></g>
+    ${pose.map(a => arm(...a)).join('')}${lights}${tags}`;
+}
+
+// ---- the words beside it
+function draw() {
+  const q = $('q').value.trim().toLowerCase(), only = $('only').getAttribute('aria-pressed') === 'true';
+  const bad = jobs.filter(j => j.runs[0].verdict.code !== 'OK').length;
+  $('sum').textContent = !jobs.length ? 'No reports yet' : bad ? `${bad} of ${jobs.length} ${jobs.length === 1 ? 'job needs' : 'jobs need'} a look` : jobs.length === 1 ? 'The job is healthy' : `All ${jobs.length} jobs are healthy`;
+  const shown = jobs.filter(j => (!q || j.name.toLowerCase().includes(q)) && (!only || j.runs[0].verdict.code !== 'OK'));
+  $('jobs').innerHTML = shown.map(j => `<button type="button" data-job="${esc(j.name)}" aria-current="${j.name === sel}">${vmark(j.runs[0].verdict.code)}<span><b>${esc(j.name)}</b><small>${esc(KNOWN(j.runs[0].verdict.code)[0])}</small></span></button>`).join('')
+    || (jobs.length ? `<p class="quiet">No job matches${only ? ' among the problems' : ''}.</p>` : '');
+  const job = jobs.find(j => j.name === sel), r = job && (job.runs.find(x => x.run.run_id === run) || job.runs[0]);
+  robot(r);
+  if (!r) {
+    $('say').innerHTML = '<h2>Nobody in the waiting room</h2><p>The robot wakes up with the first report.</p>';
+    $('info').innerHTML = `<h3>Get a first report</h3><p>Run a job through the tool, then come back. This page looks again by itself.</p><pre>automation-auditor run job.json</pre><p class="quiet">Reports are read from ${esc(data.folder || 'the report folder')}. Use the same --out folder here as for your jobs.</p>`;
+    return;
+  }
+  const v = r.verdict, dg = r.diagnosis, runs = job.runs.slice().reverse();
+  $('say').innerHTML = `<h2>${esc(KNOWN(v.code)[1])}</h2><p>${esc(job.name)}, ${esc(when(r.run.started_at))}</p>`;
+  const row = c => `<li class="${esc(c.status)}${part === c.type ? ' on' : ''}" data-type="${esc(c.type)}">${mark(c.status)}<b>${esc(c.name)}</b>${c.status === 'pass'
+    ? `<p>${esc(c.actual)}</p>` : `<p><strong>Found: ${esc(c.actual)}</strong></p><p>Expected: ${esc(c.expected)}</p>`}${c.message ? `<p>${esc(c.message)}</p>` : ''}</li>`;
+  const log = (name, text) => text ? `<h4 class="quiet">${name}</h4><pre>${esc(text)}</pre>` : '';
+  const open = $('info').querySelector('details')?.open, left = $('runs')?.scrollLeft;
+  $('info').innerHTML = `${dg ? `<h3>What is wrong</h3><p>${esc(dg.diagnosis)}</p><dl><div><dt>Likely cause</dt><dd>${esc(dg.likely_cause)}</dd></div><div><dt>Suggested fix</dt><dd>${esc(dg.suggested_fix)}</dd></div><div><dt>Look at next</dt><dd>${esc(dg.next_step)}</dd></div></dl><p class="quiet">Uncertainty: ${esc(dg.uncertainty)}. The fix is a suggestion, and nothing was changed.</p>`
+      : `<h3>What was checked</h3><p>${esc(r.job.expected_outcome || v.reason)}</p>`}
+    <h3>Checks</h3><ul id="checks">${r.checks.slice().sort((a, b) => (a.status === 'pass') - (b.status === 'pass')).map(row).join('') || '<li><span></span><b>This job has no checks</b></li>'}</ul>
+    <h3>${runs.length > 1 ? `Last ${runs.length} runs` : 'One run so far'}</h3><div id="runs">${runs.map(x => `<button type="button" data-run="${esc(x.run.run_id)}" aria-current="${x === r}" aria-label="${esc(when(x.run.started_at) + ', ' + KNOWN(x.verdict.code)[0])}">${vmark(x.verdict.code)}${esc(day(x.run.started_at))}</button>`).join('')}</div>
+    <dl class="facts" style="margin-top:14px"><div><dt>Exit code</dt><dd>${esc(r.run.exit_code ?? 'none')}</dd></div><div><dt>Took</dt><dd>${r.run.duration_seconds == null ? 'unknown' : esc(r.run.duration_seconds) + ' s'}</dd></div><div><dt>Schedule</dt><dd>${esc(r.job.schedule || 'not given')}</dd></div></dl>
+    <details${open ? ' open' : ''}><summary>Command and log</summary><pre>${esc(r.job.command)}</pre>${log('Output', r.run.stdout)}${log('Errors', r.run.stderr)}${r.run.stdout || r.run.stderr ? '' : '<p class="quiet">No log is kept here for this run.</p>'}</details>`;
+  if (left != null) $('runs').scrollLeft = left; else $('runs').scrollLeft = 1e6;
+}
+function pick(name, id = null) { if (name !== sel) $('runs')?.remove(); sel = name; run = id; part = null; draw(); }
+function focusPart(type) {
+  part = part === type ? null : type; draw();
+  document.querySelector(`#bot [data-type="${type}"]`)?.focus();
+  if (part) document.querySelector(`#checks [data-type="${type}"]`)?.scrollIntoView({block: 'nearest', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'});
+}
+function use(d) {
+  data = d; group();
+  if (!jobs.some(j => j.name === sel)) { sel = jobs[0]?.name ?? null; run = part = null; }
+  draw();
+  $('fresh').textContent = d.note || (d.unreadable ? `${d.unreadable} report file${d.unreadable > 1 ? 's' : ''} could not be read` : '');
+}
+
+$('q').addEventListener('input', draw);
+$('only').addEventListener('click', e => { e.target.setAttribute('aria-pressed', e.target.getAttribute('aria-pressed') !== 'true'); draw(); });
+$('jobs').addEventListener('click', e => { const b = e.target.closest('[data-job]'); if (b) { pick(b.dataset.job); $('jobs').querySelector('[aria-current=true]')?.focus({preventScroll: true}); } });
+$('jobs').addEventListener('keydown', e => {
+  const step = {ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1}[e.key], all = [...$('jobs').querySelectorAll('[data-job]')];
+  if (step) { e.preventDefault(); const next = all[all.indexOf(document.activeElement) + step]; if (next) { pick(next.dataset.job); $('jobs').querySelector('[aria-current=true]').focus(); } }
+});
+$('info').addEventListener('click', e => { const b = e.target.closest('[data-run]'); if (b) { run = b.dataset.run; part = null; draw(); $('runs').querySelector('[aria-current=true]').focus({preventScroll: true}); } });
+$('bot').addEventListener('click', e => { const g = e.target.closest('.part'); if (g) focusPart(g.dataset.type); });
+$('bot').addEventListener('keydown', e => { const g = e.target.closest('.part'); if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); focusPart(g.dataset.type); } });
+
+const kept = JSON.parse($('data').textContent);
+if (kept) use(kept);
+else {
+  let last = '';
+  const look = async () => {
+    try {
+      const res = await fetch('api/reports'); if (!res.ok) throw 0;
+      const text = await res.text();
+      if (text !== last) { last = text; use(JSON.parse(text)); }
+      else $('fresh').textContent = data.unreadable ? $('fresh').textContent : '';
+    } catch { $('fresh').textContent = 'The tool has stopped, so this page is no longer updated'; if (!last) use(data); }
+  };
+  look(); setInterval(() => document.hidden || look(), 10000);
+  document.addEventListener('visibilitychange', () => document.hidden || look());
+}
+}
+</script>
+</body>
+</html>
