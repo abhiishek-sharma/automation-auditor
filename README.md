@@ -24,7 +24,7 @@ Local, offline, Python standard library only.
 [![CI](https://github.com/abhiishek-sharma/automation-auditor/actions/workflows/ci.yml/badge.svg)](https://github.com/abhiishek-sharma/automation-auditor/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%20in%20CI-3776ab?logo=python&logoColor=white)
 ![Dependencies](https://img.shields.io/badge/dependencies-standard%20library%20only-2ea44f)
-![Tests](https://img.shields.io/badge/tests-118%20passing-2ea44f)
+![Tests](https://img.shields.io/badge/tests-123%20passing-2ea44f)
 ![LLM](https://img.shields.io/badge/LLM-optional%2C%20local%20(Ollama)-6d5efc)
 [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
@@ -54,7 +54,7 @@ Local, offline, Python standard library only.
 ```bash
 git clone https://github.com/abhiishek-sharma/automation-auditor.git && cd automation-auditor
 make setup        # uv venv --python 3.12 .venv && uv pip install -e '.[dev]'
-make test         # 118 tests; no model needed
+make test         # 123 tests; no model needed
 make demo         # runs the 10 demo scenarios, writes demo-output/index.html
 open demo-output/index.html
 ```
@@ -164,6 +164,7 @@ check notices that, because it remembers what the last good runs produced:
 | [evidence.py](src/automation_auditor/evidence.py), [sanitize.py](src/automation_auditor/sanitize.py) | Minimal, bounded, redacted bundle for the diagnosis provider |
 | [providers/](src/automation_auditor/providers/) | `DiagnosisProvider` interface; `RulesProvider`; `OllamaProvider`; output validation |
 | [report.py](src/automation_auditor/report.py) | Terminal, Markdown and HTML (everything escaped) |
+| [web.py](src/automation_auditor/web.py), [web.html](src/automation_auditor/web.html) | The browser view with the robot mannequin |
 | [demo.py](src/automation_auditor/demo.py) | Runs `demo/jobs/*.json` against a local fake API and measures the results |
 
 </details>
@@ -203,6 +204,22 @@ The same run in the terminal:
 ```
 
 Each run writes `demo-output/reports/<job>-<run>.html|md|json`, plus `demo-output/index.html` and `summary.json`.
+
+## See it in the browser
+
+```bash
+automation-auditor web                       # the reports in .automation-auditor/reports
+automation-auditor web --out demo-output/reports
+automation-auditor web --export view.html    # one file that opens without the tool
+```
+
+A robot mannequin shows one job at a time. Its chest repeats what the job said (the exit code), and the parts that light
+up are its checks: hand for files, belly for the database, ears for the web and the job's output, and leg for the size
+history. A silent failure is the robot that smiles and gives a thumbs-up while a part of it glows red.
+
+- Pick a job, step through its last 30 runs, and read the failed checks, the diagnosis and the log.
+- The page looks for new reports every 10 seconds. It is read-only and never runs a job.
+- It listens on 127.0.0.1 only. To see a server's reports, forward the port: `ssh -L 8765:127.0.0.1:8765 server`.
 
 ## Demo scenarios
 
