@@ -5,46 +5,52 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Automation Doctor</title>
 <style>
-:root{color-scheme:light;--navy:#214780;--deep:#1b3b6b;--sky:#bfdbfe;--mist:#eff6ff;--bg:#faf9f7;--ink:#0f172a;--soft:#475569;--line:#e2e1df;
+:root{color-scheme:light;--blue:#0a72b5;--deep:#07568c;--sky:#bfe6fb;--mist:#eaf6fd;--bg:#f3f9fd;--ink:#0c2636;--soft:#48616f;--line:#d5e6f0;
 --red:#dc2626;--sun:#d97706;--ok:#15803d}
 *{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Helvetica Neue",Helvetica,Arial,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
 button,input{font:inherit;color:inherit}button{cursor:pointer}
-:focus-visible{outline:2px solid var(--navy);outline-offset:2px}::selection{background:var(--navy);color:#fff}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}::selection{background:var(--blue);color:#fff}
 header{display:flex;flex-wrap:wrap;align-items:center;gap:2px 20px;min-height:64px;padding:10px max(16px,3vw);background:#fff;border-bottom:1px solid var(--line)}
 .brand{display:flex;align-items:center;gap:10px;margin:0;flex:1 1 auto;font-size:20px;font-weight:600;letter-spacing:-.02em;color:#020617;white-space:nowrap}
-#sum{margin:0;font-weight:500;font-size:15px}#fresh{margin:0;font-size:14px;color:var(--soft)}
+#sum{margin:0;font-weight:600;font-size:15px}#tally{display:flex;flex-basis:100%;height:6px;margin:4px 0 2px;border-radius:3px;overflow:hidden;gap:2px}#tally i{display:block;border-radius:2px}#fresh{margin:0;font-size:14px;color:var(--soft)}
 nav{padding:14px max(16px,3vw);background:#fff}
 .tools{display:flex;gap:8px;margin-bottom:12px}
-#q{flex:1;height:44px;padding:0 14px;border:1px solid #cbd5e1;border-radius:6px;background:#fff}
-#only{height:44px;padding:0 14px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;font-size:15px;font-weight:500;white-space:nowrap}
-#only[aria-pressed=true]{background:var(--navy);border-color:var(--navy);color:#fff}
+#q{flex:1;height:44px;padding:0 14px;border:1px solid #bcd3e0;border-radius:6px;background:#fff}
+#only{height:44px;padding:0 14px;border:1px solid #bcd3e0;border-radius:6px;background:#fff;font-size:15px;font-weight:500;white-space:nowrap}
+#only[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
 #jobs{display:flex;gap:8px;overflow-x:auto;padding:3px;margin:-3px}
 #jobs button{flex:none;display:flex;align-items:center;gap:10px;min-height:52px;max-width:260px;padding:6px 14px 6px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;text-align:start}
-#jobs button[aria-current=true]{background:var(--mist);border-color:var(--navy);box-shadow:inset 0 0 0 1px var(--navy)}
+#jobs button[aria-current=true]{background:var(--mist);border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue)}
 #jobs b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:15px;line-height:1.3}
 #jobs small{display:block;font-size:13px;line-height:1.3;color:var(--soft)}
 .dot{flex:none;width:22px;height:22px}
-#scene{display:grid;grid-template-columns:minmax(0,1fr);gap:16px 40px;padding:28px max(16px,3vw) 28px;background:var(--navy);color:#fff}
+#scene{display:grid;grid-template-columns:minmax(0,1fr);gap:16px 40px;padding:30px max(16px,3vw) 62px;background:radial-gradient(120% 90% at 78% 30%,#1f92d6,#0a72b5 60%);color:#fff}
 #scene :focus-visible{outline-color:#fff}
 #say h1{margin:0;font-size:clamp(34px,5vw,56px);line-height:1.05;font-weight:700;letter-spacing:-.035em;text-wrap:balance}
-#say>p{margin:14px 0 0;color:#dbeafe;overflow-wrap:anywhere}#say>p b{color:#fff;font-weight:600}
+#say>p{margin:14px 0 0;color:#e0f3fe;overflow-wrap:anywhere}#say>p b{color:#fff;font-weight:600}
 .talk{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}.talk p{margin:0;padding:14px 18px;border-radius:14px;color:var(--ink);line-height:1.45;overflow-wrap:anywhere}
 .job{justify-self:start;max-width:86%;background:#fff;border-bottom-left-radius:2px!important}
 .doc{justify-self:end;max-width:92%;background:var(--sky);border-bottom-right-radius:2px!important}
-.past{margin-top:12px;padding:12px 16px 10px;border-radius:14px;background:#ffffff1f}.past h2{margin:0 0 4px;font-size:15px;font-weight:500}
-#runs{display:flex;gap:2px;overflow-x:auto;padding:3px;margin:0 -3px}
-#runs button{flex:none;width:46px;min-height:52px;padding:6px 0 4px;border:0;border-radius:8px;background:none;font-size:13px;line-height:1.2;text-align:center;color:#dbeafe}
-#runs button[aria-current=true]{background:#fff;color:var(--ink);font-weight:600}#runs .dot{display:block;margin:0 auto 4px}
+#beat{position:relative;margin:-34px max(16px,3vw) 0;padding:16px 18px 10px;border-radius:16px;background:#fff;box-shadow:0 10px 30px #0b3a5a24}
+#beat h2{display:flex;flex-wrap:wrap;gap:0 14px;align-items:baseline;margin:0 0 6px;font-size:17px;line-height:1.3;font-weight:700;letter-spacing:-.01em}#beat h2 span{font-size:14px;font-weight:400;letter-spacing:0;color:var(--soft)}
+#beat b{white-space:nowrap}#runs{display:flex;overflow-x:auto;padding:3px;margin:0 -3px}
+#runs button{flex:1 0 54px;max-width:150px;padding:0 0 4px;border:0;border-radius:10px;background:none;font-size:13px;line-height:1.2;text-align:center;color:var(--soft)}
+#runs button[aria-current=true]{background:var(--mist);box-shadow:inset 0 0 0 2px var(--blue);color:var(--ink);font-weight:600}
+#runs svg{display:block;width:100%;height:58px;margin-bottom:2px;overflow:visible}#runs path{fill:none;stroke:var(--blue);stroke-width:2.6;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+#runs .bad path{stroke:var(--red)}#runs .unk path{stroke:var(--sun);stroke-dasharray:3 6}
 #bot{display:block;width:100%;max-width:480px;height:auto;margin:0 auto}
-#bot text{font:600 18px "Helvetica Neue",Helvetica,Arial,sans-serif;fill:#0f172a}#bot .sub{font-size:16px;font-weight:400;fill:#475569}
-#bot .part{cursor:pointer}#bot .part:focus-visible{outline:none}#bot .part:focus-visible .tag,#bot .part.on .tag{stroke:#bfdbfe;stroke-width:4}
+#bot text{font:600 18px "Helvetica Neue",Helvetica,Arial,sans-serif;fill:#0c2636}#bot .sub{font-size:16px;font-weight:400;fill:#48616f}
+#bot .part{cursor:pointer}#bot .part:focus-visible{outline:none}#bot .part:focus-visible .tag,#bot .part.on .tag{stroke:#bfe6fb;stroke-width:4}
 #bot .tag{fill:#fff;stroke:none}
 .pulse{animation:p 1.6s ease-in-out infinite alternate}@keyframes p{to{opacity:.2}}
 .bob{animation:b 2.4s ease-in-out infinite alternate}@keyframes b{to{transform:translateY(4px)}}
 @media(prefers-reduced-motion:reduce){.pulse,.bob{animation:none}}
-#info{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-items:start;padding:28px max(16px,3vw) 56px}
-.card{padding:22px 22px 14px;border:1px solid var(--line);border-radius:12px;background:#fff}
+#info{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-items:start;padding:22px max(16px,3vw) 56px}
+.card{padding:22px 22px 14px;border:1px solid var(--line);border-radius:16px;background:#fff}
+.note{border-color:#bfe6fb;background:var(--mist)}.note ol{list-style:none;margin:0;padding:0}.note li{position:relative;padding:0 0 18px 46px}.note li::before{content:"";position:absolute;left:15px;top:32px;bottom:-2px;width:2px;background:#bfe6fb}.note li:last-child::before{display:none}
+.note li svg{position:absolute;left:0;top:0}.note b{display:block;padding-top:3px}.note p{margin:2px 0 0;overflow-wrap:anywhere}.note .quiet{padding-top:12px;margin:0 0 8px;border-top:1px solid #bfe6fb}
+#jobs h2{display:none;margin:14px 0 2px;font-size:14px;font-weight:600;color:var(--soft)}#jobs h2:first-child{margin-top:0}
 .card h2{margin:0 0 10px;font-size:22px;line-height:1.2;font-weight:700;letter-spacing:-.02em}
 ul{list-style:none;margin:0;padding:0}
 #checks li{display:grid;grid-template-columns:24px 1fr;gap:2px 12px;padding:14px 10px;margin:0 -10px;border-top:1px solid var(--line)}
@@ -53,20 +59,21 @@ ul{list-style:none;margin:0;padding:0}
 #checks .fail p strong{color:#b91c1c}#checks .error p strong{color:#92400e}#checks p strong{font-weight:600}
 dl{margin:0}dl div{padding:12px 0;border-top:1px solid var(--line)}dt{font-weight:600}dd{margin:2px 0 0;color:var(--soft);overflow-wrap:anywhere}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:0 20px}
-details{border-top:1px solid var(--line)}summary{min-height:48px;display:flex;align-items:center;font-weight:600;color:var(--navy);cursor:pointer}summary::before{content:"+";width:20px}details[open] summary::before{content:"\2212"}
-pre{margin:0 0 12px;padding:12px;border-radius:8px;background:#f1f5f9;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow-y:auto}
+details{border-top:1px solid var(--line)}summary{min-height:48px;display:flex;align-items:center;font-weight:600;color:var(--blue);cursor:pointer}summary::before{content:"+";width:20px}details[open] summary::before{content:"\2212"}
+pre{margin:0 0 12px;padding:12px;border-radius:8px;background:#eef5f9;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow-y:auto}
 .quiet{margin:8px 0;color:var(--soft);font-size:15px;font-weight:400}
-@media(min-width:760px){#scene{grid-template-columns:minmax(0,1fr) minmax(0,.95fr);grid-template-rows:auto 1fr;padding-top:44px;padding-bottom:40px}#say{grid-area:1/1}#talk{grid-area:2/1}#bot{grid-area:1/2/3/3;align-self:end}#info{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+@media(min-width:760px){#scene{grid-template-columns:minmax(0,1fr) minmax(0,.95fr);grid-template-rows:auto 1fr;padding-top:44px;padding-bottom:70px}#say{grid-area:1/1}#talk{grid-area:2/1}#bot{grid-area:1/2/3/3;align-self:end}#info{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 @media(min-width:1100px){main{display:grid;grid-template-columns:280px minmax(0,1fr);min-height:calc(100vh - 65px)}
- nav{grid-area:1/1/3/2;padding:20px 16px 32px max(16px,2vw);border-right:1px solid var(--line)}main{grid-template-rows:auto 1fr}#scene{grid-area:1/2}#info{grid-area:2/2}.tools{flex-wrap:wrap}#q{flex:1 1 100%}
- #jobs{flex-direction:column;overflow:visible}#jobs button{max-width:none;width:100%}#scene,#info{padding-left:40px;padding-right:40px}}
+ nav{grid-area:1/1/4/2;padding:20px 16px 32px max(16px,2vw);border-right:1px solid var(--line)}main{grid-template-rows:auto auto 1fr}#scene{grid-area:1/2}#beat{grid-area:2/2;margin-left:40px;margin-right:40px}#info{grid-area:3/2}.tools{flex-wrap:wrap}#q{flex:1 1 100%}
+ #jobs{flex-direction:column;overflow:visible}#jobs button{max-width:none;width:100%}#jobs h2{display:block}#scene,#info{padding-left:40px;padding-right:40px}}
 </style>
 </head>
 <body>
-<header><p class="brand"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect x="2" y="6" width="30" height="25" rx="9" fill="#214780"/><rect x="7" y="12" width="20" height="13" rx="6" fill="#fff"/><path d="M10 19h4l2-4 3 7 2-3h3" fill="none" stroke="#214780" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M17 6V3" stroke="#214780" stroke-width="3" stroke-linecap="round"/></svg>Automation Doctor</p><p id="sum" role="status">Looking for reports</p><p id="fresh"></p></header>
+<header><p class="brand"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect x="2" y="6" width="30" height="25" rx="9" fill="#0a72b5"/><rect x="7" y="12" width="20" height="13" rx="6" fill="#fff"/><path d="M10 19h4l2-4 3 7 2-3h3" fill="none" stroke="#0a72b5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M17 6V3" stroke="#0a72b5" stroke-width="3" stroke-linecap="round"/></svg>Automation Doctor</p><p id="sum" role="status">Looking for reports</p><p id="fresh"></p><div id="tally" aria-hidden="true"></div></header>
 <main>
 <nav aria-label="Jobs"><div class="tools"><input id="q" type="search" placeholder="Find a job" aria-label="Find a job" autocomplete="off"><button id="only" type="button" aria-pressed="false">Problems only</button></div><div id="jobs"></div></nav>
 <section id="scene"><div id="say" aria-live="polite"></div><svg id="bot" viewBox="0 -8 440 438" role="group" aria-label="Robot mannequin showing the job's checks"></svg><div id="talk"></div></section>
+<section id="beat" aria-label="Runs"></section>
 <section id="info"></section>
 </main>
 <script id="data" type="application/json">null</script>
@@ -106,13 +113,13 @@ const at = (x, y, len, deg, side) => [x + side * len * Math.sin(deg * Math.PI / 
 const tube = (d, w) => `<path d="${d}" stroke="#aeb4bd" stroke-width="${w}"/><path d="${d}" stroke="#f4f5f6" stroke-width="${w - 4}"/><path d="${d}" stroke="#fff" stroke-width="${w * .3}" transform="translate(${-w * .17} -1)"/>`;
 function arm(side, up, out, thumb) {  // angles in degrees from hanging down, outwards
   const x = 220 + side * 62, y = 238, [ex, ey] = at(x, y, 34, up, side), [hx, hy] = at(ex, ey, 32, out, side), [cx, cy] = at(ex, ey, 17, out, side), [dx, dy] = at(ex, ey, 20, out, side);
-  return `<g fill="none" stroke-linecap="round"><path d="M${x} ${y}L${ex} ${ey}L${hx} ${hy}" stroke="#3f444c" stroke-width="15" stroke-linejoin="round"/>${tube(`M${x} ${y}L${x + (ex - x) * .45} ${y + (ey - y) * .45}`, 28)}${tube(`M${ex} ${ey}L${cx} ${cy}`, 25)}<path d="M${cx} ${cy}L${dx} ${dy}" stroke="#214780" stroke-width="24" stroke-linecap="butt"/></g>
+  return `<g fill="none" stroke-linecap="round"><path d="M${x} ${y}L${ex} ${ey}L${hx} ${hy}" stroke="#3f444c" stroke-width="15" stroke-linejoin="round"/>${tube(`M${x} ${y}L${x + (ex - x) * .45} ${y + (ey - y) * .45}`, 28)}${tube(`M${ex} ${ey}L${cx} ${cy}`, 25)}<path d="M${cx} ${cy}L${dx} ${dy}" stroke="#0a72b5" stroke-width="24" stroke-linecap="butt"/></g>
     ${thumb ? `<path d="M${hx - 5} ${hy - 6}v-17" stroke="#3f444c" stroke-width="11" stroke-linecap="round"/>` : ''}<circle cx="${hx}" cy="${hy}" r="14" fill="url(#grey)"/>${thumb ? `<path d="M${hx + 2} ${hy - 4}h9M${hx + 2} ${hy + 2}h10M${hx + 2} ${hy + 8}h7" stroke="#23272d" stroke-width="2" stroke-linecap="round"/>` : ''}`;
 }
-const leg = s => `<g fill="none" stroke-linecap="round"><path d="M${220 + s * 27} 322v52" stroke="#3f444c" stroke-width="18"/>${tube(`M${220 + s * 27} 334v22`, 38)}<path d="M${220 + s * 27 - 18} 361h36" stroke="#214780" stroke-width="8" stroke-linecap="butt"/></g><path d="M${220 + s * 30 - 27} 394q0-24 27-24t27 24q0 4-4 4h-46q-4 0-4-4z" fill="url(#grey)"/>`;
+const leg = s => `<g fill="none" stroke-linecap="round"><path d="M${220 + s * 27} 322v52" stroke="#3f444c" stroke-width="18"/>${tube(`M${220 + s * 27} 334v22`, 38)}<path d="M${220 + s * 27 - 18} 361h36" stroke="#0a72b5" stroke-width="8" stroke-linecap="butt"/></g><path d="M${220 + s * 30 - 27} 394q0-24 27-24t27 24q0 4-4 4h-46q-4 0-4-4z" fill="url(#grey)"/>`;
 const pill = (x, turn = 0, h = 34) => `<rect x="${x - 8}" y="${112 - h / 2}" width="16" height="${h}" rx="8" transform="rotate(${turn} ${x} 112)" fill="#fff"/>`;
 const ink = d => `<path d="${d}" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`;
-const DROP = 'q8 12 0 16-8-4 0-16z" fill="#bfdbfe"/>';
+const DROP = 'q8 12 0 16-8-4 0-16z" fill="#bfe6fb"/>';
 const FACE = {
   happy: pill(186) + pill(254) + ink('M202 138q18 14 36 0'),
   smile: ink('M174 116q12-16 24 0M242 116q12-16 24 0M202 136q18 14 36 0') + '<path d="M280 84' + DROP,
@@ -123,9 +130,9 @@ const PLASTER = '<g transform="rotate(-20 276 58)"><rect x="255" y="49" width="4
 
 function light(x, y, state, r) {
   if (!state) return `<circle cx="${x}" cy="${y}" r="${r - 2}" fill="#e2e5e9" stroke="#aeb4bd" stroke-width="2"/>`;
-  const [c, line] = {pass: ['#bfdbfe', '#214780'], fail: ['#dc2626', '#fff'], error: ['#f59e0b', '#3b2300']}[state];
+  const [c, line] = {pass: ['#bfe6fb', '#0a72b5'], fail: ['#dc2626', '#fff'], error: ['#f59e0b', '#3b2300']}[state];
   const d = {pass: 'M-5.5 0l4 4L5.5-4.5', fail: 'M-4.5-4.5l9 9M4.5-4.5l-9 9', error: 'M-3.5-3.5c.5-3.5 7-3 7 .3 0 2.7-3.5 2.5-3.5 4.7M0 5.9v.2'}[state];
-  return `${state !== 'pass' ? `<circle class="pulse" cx="${x}" cy="${y}" r="${r + 12}" fill="${c}" opacity=".55"/>` : ''}<circle cx="${x}" cy="${y}" r="${r + 3}" fill="${state === 'pass' ? '#214780' : '#fff'}"/><circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/><path transform="translate(${x} ${y})" d="${d}" fill="none" stroke="${line}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;
+  return `${state !== 'pass' ? `<circle class="pulse" cx="${x}" cy="${y}" r="${r + 12}" fill="${c}" opacity=".55"/>` : ''}<circle cx="${x}" cy="${y}" r="${r + 3}" fill="${state === 'pass' ? '#0a72b5' : '#fff'}"/><circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/><path transform="translate(${x} ${y})" d="${d}" fill="none" stroke="${line}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;
 }
 function robot(r) {
   const face = r ? KNOWN(r.verdict.code)[3] : 'off', checks = r ? r.checks : [];
@@ -143,16 +150,17 @@ function robot(r) {
       <text x="${tx + 11}" y="${ty + 20}">${label}</text><text class="sub" x="${tx + 11}" y="${ty + 38}">${text}</text></g>`;
   }
   const code = r ? r.run.exit_code : null, said = r ? (r.run.timed_out ? 'too slow' : code === null || code === undefined ? 'no exit' : 'exit ' + code) : 'zzz';
-  $('bot').innerHTML = `<defs><linearGradient id="shell" x1=".2" x2=".8" y2="1"><stop stop-color="#fff"/><stop offset=".55" stop-color="#f1f2f4"/><stop offset="1" stop-color="#c3c8d0"/></linearGradient><linearGradient id="blue" x1=".2" x2=".8" y2="1"><stop stop-color="#3c6cb4"/><stop offset="1" stop-color="#16335f"/></linearGradient><radialGradient id="grey" cx=".35" cy=".25"><stop stop-color="#767c86"/><stop offset="1" stop-color="#32363d"/></radialGradient><linearGradient id="glass" x2=".6" y2="1"><stop stop-color="#3a3e45"/><stop offset=".5" stop-color="#1c1f24"/></linearGradient></defs>
-    <circle cx="220" cy="214" r="186" fill="#fff" opacity=".06"/><circle cx="220" cy="214" r="136" fill="#fff" opacity=".07"/>
-    <path d="M112 396h216q8 0 8 8v14q0 6-8 6H112q-8 0-8-6v-14q0-8 8-8z" fill="#c9ccd1"/><path d="M118 384h204l14 17q0 7-8 7H112q-8 0-8-7z" fill="#f4f3f0"/><ellipse cx="222" cy="395" rx="84" ry="8" fill="#0f172a" opacity=".16"/>
+  $('bot').innerHTML = `<defs><linearGradient id="shell" x1=".2" x2=".8" y2="1"><stop stop-color="#fff"/><stop offset=".55" stop-color="#f1f2f4"/><stop offset="1" stop-color="#c3c8d0"/></linearGradient><linearGradient id="blue" x1=".2" x2=".8" y2="1"><stop stop-color="#3fb0ec"/><stop offset="1" stop-color="#07568c"/></linearGradient><radialGradient id="grey" cx=".35" cy=".25"><stop stop-color="#767c86"/><stop offset="1" stop-color="#32363d"/></radialGradient><linearGradient id="glass" x2=".6" y2="1"><stop stop-color="#3a3e45"/><stop offset=".5" stop-color="#1c1f24"/></linearGradient></defs>
+    <circle cx="220" cy="214" r="186" fill="#fff" opacity=".09"/><circle cx="220" cy="214" r="136" fill="#fff" opacity=".1"/><g fill="#fff" opacity=".22"><path d="M44 300h9v-9h9v9h9v9h-9v9h-9v-9h-9zM392 232h7v-7h7v7h7v7h-7v7h-7v-7h-7z"/></g>
+    <path d="M112 396h216q8 0 8 8v14q0 6-8 6H112q-8 0-8-6v-14q0-8 8-8z" fill="#c9ccd1"/><path d="M118 384h204l14 17q0 7-8 7H112q-8 0-8-7z" fill="#f4f3f0"/><ellipse cx="222" cy="395" rx="84" ry="8" fill="#0c2636" opacity=".16"/>
     ${leg(-1)}${leg(1)}<path d="M196 190h48v24h-48z" fill="url(#grey)"/>
     <path d="M220 204c46 0 64 24 64 62 0 44-22 68-64 68s-64-24-64-68c0-38 18-62 64-62z" fill="url(#shell)"/><path d="M186 208q34-8 68 0-8 22-34 22t-34-22z" fill="url(#blue)"/>
     ${arm(-1, 25, 10)}${arm(1, ...right)}
+    <g fill="none" stroke="#17445f" stroke-width="5" stroke-linecap="round"><path d="M194 208c-18 14-24 38-21 66M246 208c18 14 24 34 21 58"/><path d="M267 266q-2 12-8 16M267 266q4 12 9 13" stroke-width="3.5"/></g><circle cx="173" cy="284" r="11" fill="#dfe9ef" stroke="#17445f" stroke-width="3.5"/><circle cx="173" cy="284" r="4" fill="#3fb0ec"/>
     <g aria-label="The job's own word: ${esc(said)}"><rect x="180" y="238" width="80" height="34" rx="9" fill="url(#glass)"/><text x="220" y="261" text-anchor="middle" style="fill:${code === 0 ? '#fff' : r ? '#fca5a5' : '#aeb4bd'}">${esc(said)}</text></g>
-    <g class="bob"><g transform="rotate(${tilt} 220 200)"><path d="M172 44q-2-16-15-22" stroke="#59606a" stroke-width="9" stroke-linecap="round" fill="none"/><circle cx="153" cy="18" r="14" fill="url(#blue)" stroke="#7ba3dc" stroke-width="1.5"/>
-      <path d="M134 82q-22 6-22 36t22 38zM306 82q22 6 22 36t-22 38z" fill="url(#blue)" stroke="#7ba3dc" stroke-width="1.5"/>
-      <path d="M220 34c60 0 94 22 94 82 0 58-32 84-94 84s-94-26-94-84c0-60 34-82 94-82z" fill="url(#shell)"/><path d="M178 38q42-8 84 0l-8 22q-3 7-10 7h-48q-7 0-10-7z" fill="url(#blue)"/>
+    <g class="bob"><g transform="rotate(${tilt} 220 200)"><path d="M172 44q-2-16-15-22" stroke="#59606a" stroke-width="9" stroke-linecap="round" fill="none"/><circle cx="153" cy="18" r="14" fill="url(#blue)" stroke="#a5dcfa" stroke-width="1.5"/>
+      <path d="M134 82q-22 6-22 36t22 38zM306 82q22 6 22 36t-22 38z" fill="url(#blue)" stroke="#a5dcfa" stroke-width="1.5"/>
+      <path d="M220 34c60 0 94 22 94 82 0 58-32 84-94 84s-94-26-94-84c0-60 34-82 94-82z" fill="url(#shell)"/><path d="M178 38q42-8 84 0l-8 22q-3 7-10 7h-48q-7 0-10-7z" fill="url(#blue)"/><path d="M216 40h8v7h7v8h-7v7h-8v-7h-7v-8h7z" fill="#fff"/>
       <rect x="146" y="74" width="148" height="96" rx="36" fill="url(#glass)" stroke="#c3c8d0" stroke-width="3"/>
       ${FACE[face]}${face === 'down' ? PLASTER : ''}${ears}</g></g>${lights}${tags}`;
 }
@@ -163,13 +171,16 @@ function draw() {
   const bad = jobs.filter(j => j.runs[0].verdict.code !== 'OK').length;
   $('sum').textContent = !jobs.length ? 'No reports yet' : bad ? `${bad} of ${jobs.length} ${jobs.length === 1 ? 'job needs' : 'jobs need'} a look` : jobs.length === 1 ? 'The job is healthy' : `All ${jobs.length} jobs are healthy`;
   const shown = jobs.filter(j => (!q || j.name.toLowerCase().includes(q)) && (!only || j.runs[0].verdict.code !== 'OK'));
-  $('jobs').innerHTML = shown.map(j => `<button type="button" data-job="${esc(j.name)}" aria-current="${j.name === sel}">${vmark(j.runs[0].verdict.code)}<span><b>${esc(j.name)}</b><small>${esc(KNOWN(j.runs[0].verdict.code)[0])}</small></span></button>`).join('')
+  const item = j => `<button type="button" data-job="${esc(j.name)}" aria-current="${j.name === sel}">${vmark(j.runs[0].verdict.code)}<span><b>${esc(j.name)}</b><small>${esc(KNOWN(j.runs[0].verdict.code)[0])}</small></span></button>`;
+  const list = (title, some) => some.length ? `<h2>${title}</h2>${some.map(item).join('')}` : '';
+  $('tally').innerHTML = [['SILENT_FAILURE', '#dc2626'], ['REPORTED_FAILURE', '#f08c8c'], ['UNVERIFIED', '#f59e0b'], ['OK', '#3fb0ec']].map(([c, color]) => [jobs.filter(j => (KIND[j.runs[0].verdict.code] ? j.runs[0].verdict.code : 'UNVERIFIED') === c).length, color]).map(([n, color]) => n ? `<i style="flex:${n};background:${color}"></i>` : '').join('');
+  $('jobs').innerHTML = list('Needs a look', shown.filter(j => j.runs[0].verdict.code !== 'OK')) + list('Healthy', shown.filter(j => j.runs[0].verdict.code === 'OK'))
     || (jobs.length ? `<p class="quiet">No job matches${only ? ' among the problems' : ''}.</p>` : '');
   const job = jobs.find(j => j.name === sel), r = job && (job.runs.find(x => x.run.run_id === run) || job.runs[0]);
   robot(r);
   if (!r) {
     $('say').innerHTML = '<h1>Nobody in the waiting room.</h1><p>The robot wakes up with the first report.</p>';
-    $('talk').innerHTML = '';
+    $('talk').innerHTML = $('beat').innerHTML = ''; $('beat').hidden = true;
     $('info').innerHTML = `<div class="card"><h2>Get a first report</h2><p>Run a job through the tool, then come back. This page looks again by itself.</p><pre>automation-auditor run job.json</pre><p class="quiet">Reports are read from ${esc(data.folder || 'the report folder')}. Use the same --out folder here as for your jobs.</p></div>`;
     return;
   }
@@ -180,13 +191,17 @@ function draw() {
   const log = (name, text) => text ? `<p class="quiet">${name}</p><pre>${esc(text)}</pre>` : '';
   const open = $('info').querySelector('details')?.open, left = $('runs')?.scrollLeft;
   $('say').innerHTML = `<h1>${esc(KNOWN(v.code)[1])}</h1><p><b>${esc(job.name)}</b>, ${esc(when(r.run.started_at))}</p>`;
-  $('talk').innerHTML = `<div class="talk"><p class="job">${esc(said)}</p><p class="doc">${esc(dg ? dg.diagnosis : n ? `I looked for myself: ${n === 1 ? 'the check' : `all ${n} checks`} passed.` : v.reason)}</p></div>
-    <div class="past"><h2>${runs.length > 1 ? `Last ${runs.length} runs` : 'One run so far'}</h2><div id="runs">${runs.map(x => `<button type="button" data-run="${esc(x.run.run_id)}" aria-current="${x === r}" aria-label="${esc(when(x.run.started_at) + ', ' + KNOWN(x.verdict.code)[0])}">${vmark(x.verdict.code)}${esc(day(x.run.started_at))}</button>`).join('')}</div></div>`;
+  $('talk').innerHTML = `<div class="talk"><p class="job">${esc(said)}</p><p class="doc">${esc(dg ? dg.diagnosis : n ? `I looked for myself: ${n === 1 ? 'the check' : `all ${n} checks`} passed.` : v.reason)}</p></div>`;
+  const beat = c => c === 'OK' ? ['', 'M0 38h16l5-7 5 7h5l6-30 8 44 6-14h13'] : c === 'UNVERIFIED' || !KIND[c] ? ['unk', 'M0 38h64'] : ['bad', c === 'SILENT_FAILURE' ? 'M0 38h22l4-3 4 6 4-3h30' : 'M0 38h18l6 14 8-28 7 14h25'];
+  const fine = runs.filter(x => x.verdict.code === 'OK').length;
+  $('beat').hidden = false;
+  $('beat').innerHTML = `<h2><b>${runs.length > 1 ? `Last ${runs.length} runs` : 'One run so far'}</b> <span>${runs.length > 1 ? `${fine === runs.length ? 'All healthy' : `${fine} healthy, ${runs.length - fine} not`}. Pick one to see it.` : 'The line grows with every run.'}</span></h2><div id="runs">${runs.map(x => { const [k, d] = beat(x.verdict.code); return `<button type="button" class="${k}" data-run="${esc(x.run.run_id)}" aria-current="${x === r}" aria-label="${esc(when(x.run.started_at) + ', ' + KNOWN(x.verdict.code)[0])}"><svg viewBox="0 0 64 58" preserveAspectRatio="none" aria-hidden="true"><path d="${d}" fill="none" stroke="${k === 'bad' ? '#dc2626' : k ? '#d97706' : '#0a72b5'}" stroke-width="2.6"/></svg>${esc(day(x.run.started_at))}</button>`; }).join('')}</div>`;
+  const step = (d, title, text) => `<li><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="#0a72b5"/><path d="${d}" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><b>${title}</b><p>${esc(text)}</p></li>`;
+  const note = dg ? `<div class="card note"><h2>The doctor's note</h2><ol>${step('M14 9a6 6 0 1 0 .1 0M19 20l5 5', 'Likely cause', dg.likely_cause)}${step('M16 9v14M9 16h14', 'Suggested fix', dg.suggested_fix)}${step('M9 16h13M17 10l6 6-6 6', 'Look at next', dg.next_step)}</ol><p class="quiet">Uncertainty: ${esc(dg.uncertainty)}. The fix is a suggestion, and nothing was changed.</p></div>` : '';
   $('info').innerHTML = `<div class="card"><h2>Checks</h2><ul id="checks">${r.checks.slice().sort((a, b) => (a.status === 'pass') - (b.status === 'pass')).map(row).join('') || '<li><span></span><b>This job has no checks</b></li>'}</ul></div>
-    <div class="card"><h2>${dg ? 'What to do next' : 'About this job'}</h2>${dg ? `<dl><div><dt>Likely cause</dt><dd>${esc(dg.likely_cause)}</dd></div><div><dt>Suggested fix</dt><dd>${esc(dg.suggested_fix)}</dd></div><div><dt>Look at next</dt><dd>${esc(dg.next_step)}</dd></div></dl><p class="quiet">Uncertainty: ${esc(dg.uncertainty)}. The fix is a suggestion, and nothing was changed.</p>`
-      : `<p class="quiet">${esc(r.job.expected_outcome || v.reason)}</p>`}
+    <div>${note}<div class="card"${note ? ' style="margin-top:20px"' : ''}><h2>About this job</h2><p class="quiet">${esc(r.job.expected_outcome || v.reason)}</p>
     <dl class="facts"><div><dt>Exit code</dt><dd>${esc(code ?? 'none')}</dd></div><div><dt>Took</dt><dd>${r.run.duration_seconds == null ? 'unknown' : esc(r.run.duration_seconds) + ' s'}</dd></div><div><dt>Schedule</dt><dd>${esc(r.job.schedule || 'not given')}</dd></div></dl>
-    <details${open ? ' open' : ''}><summary>Command and log</summary><pre>${esc(r.job.command)}</pre>${log('Output', r.run.stdout)}${log('Errors', r.run.stderr)}${r.run.stdout || r.run.stderr ? '' : '<p class="quiet">No log is kept here for this run.</p>'}</details></div>`;
+    <details${open ? ' open' : ''}><summary>Command and log</summary><pre>${esc(r.job.command)}</pre>${log('Output', r.run.stdout)}${log('Errors', r.run.stderr)}${r.run.stdout || r.run.stderr ? '' : '<p class="quiet">No log is kept here for this run.</p>'}</details></div></div>`;
   if (left != null) $('runs').scrollLeft = left; else $('runs').scrollLeft = 1e6;
 }
 function pick(name, id = null) { if (name !== sel) $('runs')?.remove(); sel = name; run = id; part = null; draw(); }
@@ -209,7 +224,7 @@ $('jobs').addEventListener('keydown', e => {
   const step = {ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1}[e.key], all = [...$('jobs').querySelectorAll('[data-job]')];
   if (step) { e.preventDefault(); const next = all[all.indexOf(document.activeElement) + step]; if (next) { pick(next.dataset.job); $('jobs').querySelector('[aria-current=true]').focus(); } }
 });
-$('talk').addEventListener('click', e => { const b = e.target.closest('[data-run]'); if (b) { run = b.dataset.run; part = null; draw(); $('runs').querySelector('[aria-current=true]').focus({preventScroll: true}); } });
+$('beat').addEventListener('click', e => { const b = e.target.closest('[data-run]'); if (b) { run = b.dataset.run; part = null; draw(); $('runs').querySelector('[aria-current=true]').focus({preventScroll: true}); } });
 $('bot').addEventListener('click', e => { const g = e.target.closest('.part'); if (g) focusPart(g.dataset.type); });
 $('bot').addEventListener('keydown', e => { const g = e.target.closest('.part'); if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); focusPart(g.dataset.type); } });
 
